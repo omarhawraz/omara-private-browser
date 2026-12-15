@@ -2,9 +2,13 @@
   "name": "omara-private-browser",
   "productName": "Omara Private Browser",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "A zero-login Chromium privacy browser with built-in ad & tracker blocking, VPN routing controls, and offline Excel & Word workspaces.",
-  "author": "Omar Hawraz",
+  "author": {
+    "name": "Omar Hawraz",
+    "email": "omara-browser@users.noreply.github.com"
+  },
+  "desktopName": "omara-private-browser",
   "homepage": "https://omarhawraz.github.io/omara-private-browser/",
   "type": "module",
   "main": "dist-electron/main.cjs",
@@ -16,9 +20,9 @@
     "build": "npm run build:web && npm run build:electron",
     "desktop:dev": "concurrently -k \"vite --port 3000\" \"wait-on http://localhost:3000 && npm run build:electron && OMARA_DEV_URL=http://localhost:3000 electron .\"",
     "desktop:start": "npm run build && electron .",
-    "dist:win": "npm run build && electron-builder --win --config electron-builder.yml",
-    "dist:mac": "npm run build && electron-builder --mac --config electron-builder.yml",
-    "dist:linux": "npm run build && electron-builder --linux --config electron-builder.yml",
+    "dist:win": "npm run build && electron-builder --win --publish never --config electron-builder.yml",
+    "dist:mac": "npm run build && electron-builder --mac --publish never --config electron-builder.yml",
+    "dist:linux": "npm run build && electron-builder --linux --publish never --config electron-builder.yml",
     "preview": "vite preview",
     "clean": "rm -rf dist dist-electron release server.js",
     "lint": "tsc --noEmit"

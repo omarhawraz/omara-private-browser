@@ -61,6 +61,8 @@ dmg:
 linux:
   icon: build/icon.png
   category: Network;WebBrowser
+  maintainer: Omar Hawraz <omara-browser@users.noreply.github.com>
+  syncDesktopName: true
   synopsis: Zero-login private browser with ad blocking and offline Office tools
   target:
     - target: AppImage
