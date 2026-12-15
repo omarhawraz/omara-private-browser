@@ -1,0 +1,212 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+    --omara-frame: #efe4d6;
+    --omara-frame-text: #222222;
+    --omara-frame-muted: #666666;
+    --omara-tab-hover: rgba(0, 0, 0, 0.055);
+    --omara-toolbar: #fdfbf8;
+    --omara-toolbar-text: #222222;
+    --omara-toolbar-muted: #666666;
+    --omara-toolbar-hover: rgba(0, 0, 0, 0.06);
+    --omara-omnibox: #f6efe7;
+    --omara-omnibox-focus: #ffffff;
+    --omara-border: rgba(111, 86, 61, 0.14);
+    --omara-accent: #b87424;
+    --omara-accent-hover: #9a5f1b;
+    --omara-accent-soft: rgba(184, 116, 36, 0.12);
+    --omara-accent-text: #8c5517;
+    --omara-accent-fg: #ffffff;
+    --omara-ntp-bg: #f7f7f7;
+    --omara-ntp-surface: #ffffff;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    overflow: hidden;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  code, pre, .font-mono {
+    font-family: var(--font-mono);
+  }
+}
+
+/* Native browser chrome interactive surface helpers */
+.omara-chrome-btn:hover {
+  background-color: var(--omara-toolbar-hover);
+}
+.omara-tab-inactive:hover {
+  background-color: var(--omara-tab-hover);
+}
+.omara-omnibox {
+  background-color: var(--omara-omnibox);
+  border: 1px solid transparent;
+}
+.omara-omnibox:hover {
+  border-color: var(--omara-border);
+}
+.omara-omnibox:focus-within {
+  background-color: var(--omara-omnibox-focus);
+  border-color: var(--omara-accent);
+  box-shadow: 0 0 0 2px var(--omara-accent-soft);
+}
+
+/* Smooth compositor-only tab strip & viewport transitions */
+@keyframes omara-tab-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(-10px, 4px, 0) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes omara-tab-enter-vertical {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -8px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes omara-panel-slide-right {
+  from {
+    opacity: 0;
+    transform: translate3d(18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes omara-panel-slide-left {
+  from {
+    opacity: 0;
+    transform: translate3d(-18px, 0, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes omara-panel-slide-down {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes omara-panel-slide-up {
+  from {
+    opacity: 0;
+    transform: translate3d(0, -14px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes omara-panel-new-tab {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.omara-tab-enter {
+  animation: omara-tab-enter 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.omara-tab-enter-vertical {
+  animation: omara-tab-enter-vertical 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.omara-panel-slide-right {
+  animation: omara-panel-slide-right 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.omara-panel-slide-left {
+  animation: omara-panel-slide-left 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.omara-panel-slide-down {
+  animation: omara-panel-slide-down 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.omara-panel-slide-up {
+  animation: omara-panel-slide-up 190ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+.omara-panel-new-tab {
+  animation: omara-panel-new-tab 200ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .omara-tab-enter,
+  .omara-tab-enter-vertical,
+  .omara-panel-slide-right,
+  .omara-panel-slide-left,
+  .omara-panel-slide-down,
+  .omara-panel-slide-up,
+  .omara-panel-new-tab {
+    animation: none;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Custom subtle scrollbars for desktop browser ergonomics */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(120, 113, 108, 0.32);
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(120, 113, 108, 0.52);
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(168, 162, 158, 0.32);
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: rgba(168, 162, 158, 0.52);
+}

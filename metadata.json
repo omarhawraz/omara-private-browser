@@ -1,0 +1,6 @@
+{
+  "name": "Vela Private Browser",
+  "description": "A zero-login privacy browser with built-in ad and tracker blocking, VPN routing controls, and local Excel, Word, and document extensions.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

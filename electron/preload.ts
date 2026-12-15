@@ -1,0 +1,60 @@
+import { contextBridge, ipcRenderer } from 'electron';
+import type { DesktopBlockedEvent, DesktopShieldConfig } from './adblock';
+
+export interface DesktopVpnUpdate {
+  connected: boolean;
+  proxyUrl?: string;
+  webrtcGuard?: boolean;
+}
+
+export interface DesktopDownloadEvent {
+  id: string;
+  filename: string;
+  url: string;
+  savePath: string;
+  mimeType: string;
+  receivedBytes: number;
+  totalBytes: number;
+  state: 'progressing' | 'completed' | 'cancelled' | 'interrupted';
+}
+
+const omaraDesktopApi = {
+  isDesktop: true,
+  platform: process.platform,
+  arch: process.arch,
+  versions: {
+    chrome: process.versions.chrome,
+    electron: process.versions.electron,
+    node: process.versions.node,
+  },
+  getWebviewPreloadPath: (): Promise<string> => ipcRenderer.invoke('omara:get-webview-preload-path'),
+  updateShieldConfig: (config: DesktopShieldConfig): Promise<void> =>
+    ipcRenderer.invoke('omara:update-shield-config', config),
+  updateVpnConfig: (config: DesktopVpnUpdate): Promise<{ ok: boolean; mode: string }> =>
+    ipcRenderer.invoke('omara:update-vpn-config', config),
+  burnSession: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('omara:burn-session'),
+  openExternal: (url: string): Promise<void> => ipcRenderer.invoke('omara:open-external', url),
+  showItemInFolder: (filePath: string): Promise<void> =>
+    ipcRenderer.invoke('omara:show-item-in-folder', filePath),
+  openFilePath: (filePath: string): Promise<string> =>
+    ipcRenderer.invoke('omara:open-file-path', filePath),
+  onBlockedEvent: (callback: (event: DesktopBlockedEvent) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, payload: DesktopBlockedEvent) =>
+      callback(payload);
+    ipcRenderer.on('omara:blocked-event', listener);
+    return () => ipcRenderer.removeListener('omara:blocked-event', listener);
+  },
+  onOpenUrlInNewTab: (callback: (url: string) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, url: string) => callback(url);
+    ipcRenderer.on('omara:open-url-in-new-tab', listener);
+    return () => ipcRenderer.removeListener('omara:open-url-in-new-tab', listener);
+  },
+  onDownloadEvent: (callback: (event: DesktopDownloadEvent) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, payload: DesktopDownloadEvent) =>
+      callback(payload);
+    ipcRenderer.on('omara:download-event', listener);
+    return () => ipcRenderer.removeListener('omara:download-event', listener);
+  },
+};
+
+contextBridge.exposeInMainWorld('omaraDesktop', omaraDesktopApi);

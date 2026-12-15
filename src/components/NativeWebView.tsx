@@ -1,0 +1,299 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { AlertCircle, RefreshCw, ShieldCheck } from 'lucide-react';
+import type { TextScale } from '../types/browser';
+import type { ElectronWebViewElement } from '../types/electron';
+
+export interface NativeWebViewController {
+  navigate: (url: string) => void;
+  goBack: () => boolean;
+  goForward: () => boolean;
+  reload: () => void;
+  stop: () => void;
+  canGoBack: () => boolean;
+  canGoForward: () => boolean;
+}
+
+interface NativeWebViewProps {
+  tabId: string;
+  url: string;
+  active: boolean;
+  ephemeral: boolean;
+  textScale: TextScale;
+  preloadUrl?: string;
+  onStateChange: (
+    tabId: string,
+    patch: {
+      url?: string;
+      title?: string;
+      loading?: boolean;
+      canGoBack?: boolean;
+      canGoForward?: boolean;
+      error?: string | null;
+    }
+  ) => void;
+  onRegisterController: (tabId: string, controller: NativeWebViewController | null) => void;
+}
+
+export default function NativeWebView({
+  tabId,
+  url,
+  active,
+  ephemeral,
+  textScale,
+  preloadUrl,
+  onStateChange,
+  onRegisterController,
+}: NativeWebViewProps) {
+  const webviewRef = useRef<ElectronWebViewElement | null>(null);
+  const initialUrlRef = useRef<string>(url);
+  const lastCommittedUrlRef = useRef<string>(url);
+  const isDomReadyRef = useRef(false);
+  const pendingUrlRef = useRef<string | null>(null);
+  const [loadError, setLoadError] = useState<{ code: number; desc: string; url: string } | null>(
+    null
+  );
+
+  // Sync imperative controller to App.tsx
+  useEffect(() => {
+    const controller: NativeWebViewController = {
+      navigate: (nextUrl: string) => {
+        setLoadError(null);
+        lastCommittedUrlRef.current = nextUrl;
+        const el = webviewRef.current;
+        if (!el) return;
+        if (isDomReadyRef.current) {
+          void el.loadURL(nextUrl).catch(() => {
+            // Navigation errors surface via did-fail-load
+          });
+        } else {
+          pendingUrlRef.current = nextUrl;
+          el.setAttribute('src', nextUrl);
+        }
+      },
+      goBack: () => {
+        const el = webviewRef.current;
+        if (el && isDomReadyRef.current && el.canGoBack()) {
+          el.goBack();
+          return true;
+        }
+        return false;
+      },
+      goForward: () => {
+        const el = webviewRef.current;
+        if (el && isDomReadyRef.current && el.canGoForward()) {
+          el.goForward();
+          return true;
+        }
+        return false;
+      },
+      reload: () => {
+        setLoadError(null);
+        const el = webviewRef.current;
+        if (el && isDomReadyRef.current) {
+          el.reload();
+        }
+      },
+      stop: () => {
+        const el = webviewRef.current;
+        if (el && isDomReadyRef.current) {
+          el.stop();
+        }
+      },
+      canGoBack: () => {
+        const el = webviewRef.current;
+        return Boolean(el && isDomReadyRef.current && el.canGoBack());
+      },
+      canGoForward: () => {
+        const el = webviewRef.current;
+        return Boolean(el && isDomReadyRef.current && el.canGoForward());
+      },
+    };
+
+    onRegisterController(tabId, controller);
+    return () => onRegisterController(tabId, null);
+  }, [tabId, onRegisterController]);
+
+  // Apply textScale zoom factor natively to Chromium
+  useEffect(() => {
+    const el = webviewRef.current;
+    if (!el || !isDomReadyRef.current) return;
+    const factor = textScale === 'xlarge' ? 1.24 : textScale === 'large' ? 1.12 : 1.0;
+    try {
+      el.setZoomFactor(factor);
+    } catch {
+      // Ignore if guest is resetting
+    }
+  }, [textScale]);
+
+  // Navigate when parent explicitly updates the tab URL (e.g. bookmark click or address bar submit)
+  useEffect(() => {
+    if (!url || !url.startsWith('http')) return;
+    if (url === lastCommittedUrlRef.current) return;
+    lastCommittedUrlRef.current = url;
+    setLoadError(null);
+    const el = webviewRef.current;
+    if (!el) return;
+    if (isDomReadyRef.current) {
+      void el.loadURL(url).catch(() => {});
+    } else {
+      pendingUrlRef.current = url;
+      el.setAttribute('src', url);
+    }
+  }, [url]);
+
+  // Wire Chromium webview lifecycle events
+  useEffect(() => {
+    const el = webviewRef.current;
+    if (!el) return;
+
+    const syncHistoryFlags = () => {
+      try {
+        return {
+          canGoBack: el.canGoBack(),
+          canGoForward: el.canGoForward(),
+        };
+      } catch {
+        return {};
+      }
+    };
+
+    const handleDomReady = () => {
+      isDomReadyRef.current = true;
+      const factor = textScale === 'xlarge' ? 1.24 : textScale === 'large' ? 1.12 : 1.0;
+      try {
+        el.setZoomFactor(factor);
+      } catch {
+        // Ignore
+      }
+      if (pendingUrlRef.current) {
+        const target = pendingUrlRef.current;
+        pendingUrlRef.current = null;
+        if (target !== el.getURL()) {
+          void el.loadURL(target).catch(() => {});
+        }
+      }
+    };
+
+    const handleStartLoading = () => {
+      setLoadError(null);
+      onStateChange(tabId, { loading: true, error: null });
+    };
+
+    const handleStopLoading = () => {
+      onStateChange(tabId, {
+        loading: false,
+        ...syncHistoryFlags(),
+      });
+    };
+
+    const handleNavigate = (event: Event) => {
+      const navEvent = event as Event & { url?: string };
+      if (!navEvent.url) return;
+      lastCommittedUrlRef.current = navEvent.url;
+      setLoadError(null);
+      onStateChange(tabId, {
+        url: navEvent.url,
+        error: null,
+        ...syncHistoryFlags(),
+      });
+    };
+
+    const handleTitleUpdate = (event: Event) => {
+      const titleEvent = event as Event & { title?: string };
+      if (titleEvent.title) {
+        onStateChange(tabId, { title: titleEvent.title });
+      }
+    };
+
+    const handleFailLoad = (event: Event) => {
+      const errEvent = event as Event & {
+        errorCode?: number;
+        errorDescription?: string;
+        validatedURL?: string;
+        isMainFrame?: boolean;
+      };
+      // Ignore ERR_ABORTED (-3) which happens naturally during fast redirects or blocked ad frames
+      if (errEvent.isMainFrame === false || errEvent.errorCode === -3) return;
+      const code = errEvent.errorCode ?? -1;
+      const desc = errEvent.errorDescription || 'Unable to load this website.';
+      const failedUrl = errEvent.validatedURL || lastCommittedUrlRef.current;
+      setLoadError({ code, desc, url: failedUrl });
+      onStateChange(tabId, { loading: false, error: desc });
+    };
+
+    el.addEventListener('dom-ready', handleDomReady);
+    el.addEventListener('did-start-loading', handleStartLoading);
+    el.addEventListener('did-stop-loading', handleStopLoading);
+    el.addEventListener('did-navigate', handleNavigate);
+    el.addEventListener('did-navigate-in-page', handleNavigate);
+    el.addEventListener('page-title-updated', handleTitleUpdate);
+    el.addEventListener('did-fail-load', handleFailLoad);
+
+    return () => {
+      el.removeEventListener('dom-ready', handleDomReady);
+      el.removeEventListener('did-start-loading', handleStartLoading);
+      el.removeEventListener('did-stop-loading', handleStopLoading);
+      el.removeEventListener('did-navigate', handleNavigate);
+      el.removeEventListener('did-navigate-in-page', handleNavigate);
+      el.removeEventListener('page-title-updated', handleTitleUpdate);
+      el.removeEventListener('did-fail-load', handleFailLoad);
+    };
+  }, [tabId, onStateChange, textScale]);
+
+  const partition = ephemeral ? 'omara-ephemeral' : 'persist:omara';
+
+  return (
+    <div
+      className={`relative h-full w-full bg-white dark:bg-[#191715] ${
+        active ? 'flex flex-col' : 'hidden'
+      }`}
+    >
+      {React.createElement('webview', {
+        ref: webviewRef,
+        src: initialUrlRef.current,
+        partition,
+        preload: preloadUrl || undefined,
+        allowpopups: 'true',
+        style: { width: '100%', height: '100%', flex: 1, display: 'flex' },
+      })}
+
+      {loadError && (
+        <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#f8f5f1] dark:bg-[#1c1815] p-6">
+          <div className="max-w-md w-full rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#24201c] p-6 shadow-sm space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">
+                {loadError.code === -20 ? <ShieldCheck className="h-5 w-5" /> : <AlertCircle className="h-5 w-5" />}
+              </div>
+              <div>
+                <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
+                  {loadError.code === -20
+                    ? 'Blocked by Omara Privacy Shield'
+                    : "This website couldn't be reached"}
+                </h2>
+                <p className="text-xs text-stone-500 dark:text-stone-400 truncate max-w-[280px]">
+                  {loadError.url}
+                </p>
+              </div>
+            </div>
+            <p className="text-sm text-stone-600 dark:text-stone-300 leading-relaxed">
+              {loadError.code === -20
+                ? 'Omara blocked this address based on your Family Safe or custom shield rules.'
+                : `Check your internet connection or the web address and try again. (${loadError.desc})`}
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setLoadError(null);
+                webviewRef.current?.reload();
+              }}
+              className="inline-flex items-center gap-2 rounded-xl bg-[#3B2D23] hover:bg-[#4e3b2e] text-white px-4 py-2 text-sm font-medium transition-colors"
+            >
+              <RefreshCw className="h-4 w-4" />
+              Try again
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

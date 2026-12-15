@@ -1,0 +1,77 @@
+appId: com.omara.privatebrowser
+productName: Omara Private Browser
+copyright: Copyright © 2026 Omara Private Browser
+
+directories:
+  output: release
+  buildResources: build
+
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - build/icon.png
+  - build/icon.ico
+  - package.json
+  - "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}"
+  - "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples}"
+
+asar: true
+
+win:
+  icon: build/icon.ico
+  target:
+    - target: nsis
+      arch:
+        - x64
+  artifactName: Omara-Private-Browser-Setup-${version}.exe
+
+nsis:
+  oneClick: true
+  perMachine: false
+  allowToChangeInstallationDirectory: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Omara Private Browser
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+
+mac:
+  icon: build/icon.png
+  category: public.app-category.utilities
+  target:
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+  artifactName: Omara-Private-Browser-${version}-${arch}.dmg
+
+dmg:
+  title: Install Omara Private Browser
+  window:
+    width: 540
+    height: 380
+  contents:
+    - x: 140
+      y: 190
+    - x: 400
+      y: 190
+      type: link
+      path: /Applications
+
+linux:
+  icon: build/icon.png
+  category: Network;WebBrowser
+  synopsis: Zero-login private browser with ad blocking and offline Office tools
+  target:
+    - target: AppImage
+      arch:
+        - x64
+    - target: deb
+      arch:
+        - x64
+  artifactName: Omara-Private-Browser-${version}-${arch}.${ext}
+
+publish:
+  provider: github
+  owner: omarhawraz
+  repo: omara-private-browser

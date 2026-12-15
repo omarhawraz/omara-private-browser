@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-electron/
+release/
+build/icons/
+.env
+.env.local
+.env.*.local
+*.log
+.DS_Store
+Thumbs.db
+rust-browser/target/
