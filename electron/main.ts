@@ -40,6 +40,7 @@ app.commandLine.appendSwitch('enable-features', 'BackForwardCache,LazyImageLoadi
 app.commandLine.appendSwitch('renderer-process-limit', '6');
 app.commandLine.appendSwitch('disk-cache-size', '67108864');
 app.commandLine.appendSwitch('js-flags', '--max-old-space-size=256');
+app.commandLine.appendSwitch('overscroll-history-navigation', '0');
 
 let mainWindow: BrowserWindow | null = null;
 
@@ -430,6 +431,26 @@ function createMainWindow(): void {
   });
 
   mainWindow.webContents.setUserAgent(getCleanChromeUserAgent());
+
+  // Windows/Linux mouse Back/Forward buttons & touchpad gesture commands
+  mainWindow.on('app-command', (_e, cmd) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (cmd === 'browser-backward') {
+      mainWindow.webContents.send('omara:navigate-gesture', 'back');
+    } else if (cmd === 'browser-forward') {
+      mainWindow.webContents.send('omara:navigate-gesture', 'forward');
+    }
+  });
+
+  // macOS native trackpad swipe gesture
+  mainWindow.on('swipe', (_e, direction) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (direction === 'left') {
+      mainWindow.webContents.send('omara:navigate-gesture', 'back');
+    } else if (direction === 'right') {
+      mainWindow.webContents.send('omara:navigate-gesture', 'forward');
+    }
+  });
 
   const devUrl = process.env.OMARA_DEV_URL;
   if (devUrl) {

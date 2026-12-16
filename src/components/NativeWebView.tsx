@@ -41,6 +41,11 @@ interface NativeWebViewProps {
     }
   ) => void;
   onRegisterController: (tabId: string, controller: NativeWebViewController | null) => void;
+  onSwipeGesture?: (payload: {
+    phase: 'move' | 'commit' | 'cancel';
+    direction: 'back' | 'forward';
+    progress: number;
+  }) => void;
 }
 
 export default function NativeWebView({
@@ -53,6 +58,7 @@ export default function NativeWebView({
   preloadUrl,
   onStateChange,
   onRegisterController,
+  onSwipeGesture,
 }: NativeWebViewProps) {
   const webviewRef = useRef<ElectronWebViewElement | null>(null);
   const initialUrlRef = useRef<string>(url);
@@ -354,6 +360,24 @@ export default function NativeWebView({
       onStateChange(tabId, { loading: false, error: desc });
     };
 
+    const handleIpcMessage = (event: Event) => {
+      const ipcEvt = event as Event & { channel?: string; args?: unknown[] };
+      if (ipcEvt.channel === 'omara:swipe-gesture' && ipcEvt.args?.[0] && onSwipeGesture) {
+        const payload = ipcEvt.args[0] as {
+          phase?: 'move' | 'commit' | 'cancel';
+          direction?: 'back' | 'forward';
+          progress?: number;
+        };
+        if (payload.phase && payload.direction) {
+          onSwipeGesture({
+            phase: payload.phase,
+            direction: payload.direction,
+            progress: typeof payload.progress === 'number' ? payload.progress : 0,
+          });
+        }
+      }
+    };
+
     el.addEventListener('dom-ready', handleDomReady);
     el.addEventListener('did-start-loading', handleStartLoading);
     el.addEventListener('did-stop-loading', handleStopLoading);
@@ -363,6 +387,7 @@ export default function NativeWebView({
     el.addEventListener('media-started-playing', handleMediaStart);
     el.addEventListener('media-paused', handleMediaPause);
     el.addEventListener('did-fail-load', handleFailLoad);
+    el.addEventListener('ipc-message', handleIpcMessage);
 
     return () => {
       el.removeEventListener('dom-ready', handleDomReady);
@@ -374,8 +399,9 @@ export default function NativeWebView({
       el.removeEventListener('media-started-playing', handleMediaStart);
       el.removeEventListener('media-paused', handleMediaPause);
       el.removeEventListener('did-fail-load', handleFailLoad);
+      el.removeEventListener('ipc-message', handleIpcMessage);
     };
-  }, [tabId, onStateChange]);
+  }, [tabId, onStateChange, onSwipeGesture]);
 
   const partition = ephemeral ? 'omara-ephemeral' : 'persist:omara';
   const isDnsError =

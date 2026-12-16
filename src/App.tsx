@@ -136,6 +136,7 @@ import BurnOverlay, {
   BURN_ANIMATION_STYLES,
   type BurnAnimationStyle,
 } from './components/BurnOverlay';
+import SwipeGestureOverlay, { type SwipeGestureState } from './components/SwipeGestureOverlay';
 import { buildThemeCssVars, resolveBrowserTheme } from './utils/browserTheme';
 import { parseBookmarksHtml } from './utils/bookmarkImport';
 import type { DesktopUpdateCheckResult } from './types/electron';
@@ -2116,6 +2117,68 @@ export default function App() {
     }
   };
 
+  const [swipeGesture, setSwipeGesture] = useState<SwipeGestureState | null>(null);
+  const navHandlersRef = useRef({ back: handleBack, forward: handleForward });
+  navHandlersRef.current = { back: handleBack, forward: handleForward };
+
+  const handleGestureNavigate = useCallback((direction: 'back' | 'forward') => {
+    if (direction === 'back') {
+      navHandlersRef.current.back();
+    } else {
+      navHandlersRef.current.forward();
+    }
+  }, []);
+
+  const handleWebViewSwipeGesture = useCallback(
+    (payload: { phase: 'move' | 'commit' | 'cancel'; direction: 'back' | 'forward'; progress: number }) => {
+      if (payload.phase === 'cancel') {
+        setSwipeGesture(null);
+      } else if (payload.phase === 'move') {
+        setSwipeGesture({ direction: payload.direction, progress: payload.progress });
+      } else if (payload.phase === 'commit') {
+        setSwipeGesture({ direction: payload.direction, progress: 1, committed: true });
+        handleGestureNavigate(payload.direction);
+        window.setTimeout(() => setSwipeGesture(null), 220);
+      }
+    },
+    [handleGestureNavigate]
+  );
+
+  // Listen for OS-level trackpad swipes (macOS) & mouse Back/Forward buttons (Windows/Linux) + Alt+Arrow
+  useEffect(() => {
+    const offNativeGesture = window.omaraDesktop?.onNavigateGesture?.((direction) => {
+      setSwipeGesture({ direction, progress: 1, committed: true });
+      handleGestureNavigate(direction);
+      window.setTimeout(() => setSwipeGesture(null), 260);
+    });
+
+    const onNavKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey) {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          handleGestureNavigate('back');
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          handleGestureNavigate('forward');
+        }
+      } else if (e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key === '[') {
+          e.preventDefault();
+          handleGestureNavigate('back');
+        } else if (e.key === ']') {
+          e.preventDefault();
+          handleGestureNavigate('forward');
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onNavKeyDown);
+    return () => {
+      offNativeGesture?.();
+      window.removeEventListener('keydown', onNavKeyDown);
+    };
+  }, [handleGestureNavigate]);
+
   const handleReload = () => {
     if (!activeTab) return;
     if (isDesktopApp && activeTab.kind === 'web') {
@@ -4000,6 +4063,7 @@ export default function App() {
               preloadUrl={webviewPreloadUrl}
               onStateChange={handleNativeWebViewStateChange}
               onRegisterController={registerNativeController}
+              onSwipeGesture={handleWebViewSwipeGesture}
             />
           ))}
 
@@ -4966,6 +5030,22 @@ export default function App() {
           </div>
         </div>
       )}
+
+      <SwipeGestureOverlay
+        swipeState={swipeGesture}
+        canGoBack={Boolean(
+          activeTab &&
+            (activeTab.historyIndex > 0 ||
+              (isDesktopApp && activeTab.kind === 'web' && activeTab.nativeCanGoBack))
+        )}
+        canGoForward={Boolean(
+          activeTab &&
+            (activeTab.historyIndex < activeTab.history.length - 1 ||
+              (isDesktopApp && activeTab.kind === 'web' && activeTab.nativeCanGoForward))
+        )}
+        onUpdateSwipe={setSwipeGesture}
+        onNavigate={handleGestureNavigate}
+      />
 
       {activeBurn && (
         <BurnOverlay

@@ -113,6 +113,12 @@ const omaraDesktopApi = {
     ipcRenderer.on('omara:download-event', listener);
     return () => ipcRenderer.removeListener('omara:download-event', listener);
   },
+  onNavigateGesture: (callback: (direction: 'back' | 'forward') => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, direction: 'back' | 'forward') =>
+      callback(direction);
+    ipcRenderer.on('omara:navigate-gesture', listener);
+    return () => ipcRenderer.removeListener('omara:navigate-gesture', listener);
+  },
 };
 
 contextBridge.exposeInMainWorld('omaraDesktop', omaraDesktopApi);

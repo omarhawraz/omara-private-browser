@@ -106,6 +106,7 @@ export interface OmaraDesktopBridge {
   onBlockedEvent: (callback: (event: DesktopBlockedEvent) => void) => () => void;
   onOpenUrlInNewTab: (callback: (url: string) => void) => () => void;
   onDownloadEvent: (callback: (event: DesktopDownloadEvent) => void) => () => void;
+  onNavigateGesture: (callback: (direction: 'back' | 'forward') => void) => () => void;
 }
 
 export interface ElectronWebViewElement extends HTMLElement {
