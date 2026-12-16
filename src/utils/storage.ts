@@ -309,31 +309,122 @@ export interface LanguageOption {
   name: string;
   nativeLabel: string;
   speechCode: string;
+  translateCode: string;
+  rtl?: boolean;
 }
 
 export const TRANSLATION_LANGUAGES: LanguageOption[] = [
-  { name: 'English', nativeLabel: 'English', speechCode: 'en-US' },
-  { name: 'Turkish', nativeLabel: 'Türkçe', speechCode: 'tr-TR' },
-  { name: 'Kurdish (Sorani)', nativeLabel: 'کوردی (سۆرانی)', speechCode: 'ckb' },
-  { name: 'Kurdish (Kurmanji)', nativeLabel: 'Kurdî (Kurmancî)', speechCode: 'ku' },
-  { name: 'Arabic', nativeLabel: 'العربية', speechCode: 'ar-SA' },
-  { name: 'Spanish', nativeLabel: 'Español', speechCode: 'es-ES' },
-  { name: 'French', nativeLabel: 'Français', speechCode: 'fr-FR' },
-  { name: 'German', nativeLabel: 'Deutsch', speechCode: 'de-DE' },
-  { name: 'Italian', nativeLabel: 'Italiano', speechCode: 'it-IT' },
-  { name: 'Portuguese', nativeLabel: 'Português', speechCode: 'pt-BR' },
-  { name: 'Russian', nativeLabel: 'Русский', speechCode: 'ru-RU' },
-  { name: 'Chinese (Simplified)', nativeLabel: '简体中文', speechCode: 'zh-CN' },
-  { name: 'Japanese', nativeLabel: '日本語', speechCode: 'ja-JP' },
-  { name: 'Korean', nativeLabel: '한국어', speechCode: 'ko-KR' },
-  { name: 'Persian (Farsi)', nativeLabel: 'فارسی', speechCode: 'fa-IR' },
-  { name: 'Hindi', nativeLabel: 'हिन्दी', speechCode: 'hi-IN' },
-  { name: 'Dutch', nativeLabel: 'Nederlands', speechCode: 'nl-NL' },
-  { name: 'Swedish', nativeLabel: 'Svenska', speechCode: 'sv-SE' },
-  { name: 'Polish', nativeLabel: 'Polski', speechCode: 'pl-PL' },
-  { name: 'Ukrainian', nativeLabel: 'Українська', speechCode: 'uk-UA' },
-  { name: 'Greek', nativeLabel: 'Ελληνικά', speechCode: 'el-GR' },
+  // Featured & Middle East / Regional
+  { name: 'English', nativeLabel: 'English', speechCode: 'en-US', translateCode: 'en' },
+  { name: 'Turkish', nativeLabel: 'Türkçe', speechCode: 'tr-TR', translateCode: 'tr' },
+  { name: 'Kurdish (Sorani)', nativeLabel: 'کوردی (سۆرانی)', speechCode: 'ckb', translateCode: 'ckb', rtl: true },
+  { name: 'Kurdish (Kurmanji)', nativeLabel: 'Kurdî (Kurmancî)', speechCode: 'ku', translateCode: 'ku' },
+  { name: 'Arabic', nativeLabel: 'العربية', speechCode: 'ar-SA', translateCode: 'ar', rtl: true },
+  { name: 'Persian (Farsi)', nativeLabel: 'فارسی', speechCode: 'fa-IR', translateCode: 'fa', rtl: true },
+  { name: 'Azerbaijani', nativeLabel: 'Azərbaycan dili', speechCode: 'az-AZ', translateCode: 'az' },
+  { name: 'Hebrew', nativeLabel: 'עברית', speechCode: 'he-IL', translateCode: 'iw', rtl: true },
+  { name: 'Urdu', nativeLabel: 'اردو', speechCode: 'ur-PK', translateCode: 'ur', rtl: true },
+  { name: 'Pashto', nativeLabel: 'پښتو', speechCode: 'ps-AF', translateCode: 'ps', rtl: true },
+  { name: 'Sindhi', nativeLabel: 'سنڌي', speechCode: 'sd-PK', translateCode: 'sd', rtl: true },
+  { name: 'Armenian', nativeLabel: 'Հայերեն', speechCode: 'hy-AM', translateCode: 'hy' },
+  { name: 'Georgian', nativeLabel: 'ქართული', speechCode: 'ka-GE', translateCode: 'ka' },
+  { name: 'Uzbek', nativeLabel: 'Oʻzbekcha', speechCode: 'uz-UZ', translateCode: 'uz' },
+  { name: 'Kazakh', nativeLabel: 'Қазақша', speechCode: 'kk-KZ', translateCode: 'kk' },
+  { name: 'Turkmen', nativeLabel: 'Türkmençe', speechCode: 'tk-TM', translateCode: 'tk' },
+  { name: 'Kyrgyz', nativeLabel: 'Кыргызча', speechCode: 'ky-KG', translateCode: 'ky' },
+  { name: 'Tajik', nativeLabel: 'Тоҷикӣ', speechCode: 'tg-TJ', translateCode: 'tg' },
+
+  // Europe
+  { name: 'Spanish', nativeLabel: 'Español', speechCode: 'es-ES', translateCode: 'es' },
+  { name: 'French', nativeLabel: 'Français', speechCode: 'fr-FR', translateCode: 'fr' },
+  { name: 'German', nativeLabel: 'Deutsch', speechCode: 'de-DE', translateCode: 'de' },
+  { name: 'Italian', nativeLabel: 'Italiano', speechCode: 'it-IT', translateCode: 'it' },
+  { name: 'Portuguese (Brazil)', nativeLabel: 'Português (Brasil)', speechCode: 'pt-BR', translateCode: 'pt' },
+  { name: 'Portuguese (Portugal)', nativeLabel: 'Português (Portugal)', speechCode: 'pt-PT', translateCode: 'pt' },
+  { name: 'Dutch', nativeLabel: 'Nederlands', speechCode: 'nl-NL', translateCode: 'nl' },
+  { name: 'Russian', nativeLabel: 'Русский', speechCode: 'ru-RU', translateCode: 'ru' },
+  { name: 'Ukrainian', nativeLabel: 'Українська', speechCode: 'uk-UA', translateCode: 'uk' },
+  { name: 'Polish', nativeLabel: 'Polski', speechCode: 'pl-PL', translateCode: 'pl' },
+  { name: 'Greek', nativeLabel: 'Ελληνικά', speechCode: 'el-GR', translateCode: 'el' },
+  { name: 'Swedish', nativeLabel: 'Svenska', speechCode: 'sv-SE', translateCode: 'sv' },
+  { name: 'Norwegian', nativeLabel: 'Norsk', speechCode: 'nb-NO', translateCode: 'no' },
+  { name: 'Danish', nativeLabel: 'Dansk', speechCode: 'da-DK', translateCode: 'da' },
+  { name: 'Finnish', nativeLabel: 'Suomi', speechCode: 'fi-FI', translateCode: 'fi' },
+  { name: 'Icelandic', nativeLabel: 'Íslenska', speechCode: 'is-IS', translateCode: 'is' },
+  { name: 'Czech', nativeLabel: 'Čeština', speechCode: 'cs-CZ', translateCode: 'cs' },
+  { name: 'Slovak', nativeLabel: 'Slovenčina', speechCode: 'sk-SK', translateCode: 'sk' },
+  { name: 'Hungarian', nativeLabel: 'Magyar', speechCode: 'hu-HU', translateCode: 'hu' },
+  { name: 'Romanian', nativeLabel: 'Română', speechCode: 'ro-RO', translateCode: 'ro' },
+  { name: 'Bulgarian', nativeLabel: 'Български', speechCode: 'bg-BG', translateCode: 'bg' },
+  { name: 'Croatian', nativeLabel: 'Hrvatski', speechCode: 'hr-HR', translateCode: 'hr' },
+  { name: 'Serbian', nativeLabel: 'Српски', speechCode: 'sr-RS', translateCode: 'sr' },
+  { name: 'Bosnian', nativeLabel: 'Bosanski', speechCode: 'bs-BA', translateCode: 'bs' },
+  { name: 'Slovenian', nativeLabel: 'Slovenščina', speechCode: 'sl-SI', translateCode: 'sl' },
+  { name: 'Albanian', nativeLabel: 'Shqip', speechCode: 'sq-AL', translateCode: 'sq' },
+  { name: 'Belarusian', nativeLabel: 'Беларуская', speechCode: 'be-BY', translateCode: 'be' },
+  { name: 'Lithuanian', nativeLabel: 'Lietuvių', speechCode: 'lt-LT', translateCode: 'lt' },
+  { name: 'Latvian', nativeLabel: 'Latviešu', speechCode: 'lv-LV', translateCode: 'lv' },
+  { name: 'Estonian', nativeLabel: 'Eesti', speechCode: 'et-EE', translateCode: 'et' },
+  { name: 'Catalan', nativeLabel: 'Català', speechCode: 'ca-ES', translateCode: 'ca' },
+  { name: 'Basque', nativeLabel: 'Euskara', speechCode: 'eu-ES', translateCode: 'eu' },
+  { name: 'Irish', nativeLabel: 'Gaeilge', speechCode: 'ga-IE', translateCode: 'ga' },
+  { name: 'Welsh', nativeLabel: 'Cymraeg', speechCode: 'cy-GB', translateCode: 'cy' },
+
+  // Asia & Pacific
+  { name: 'Chinese (Simplified)', nativeLabel: '简体中文', speechCode: 'zh-CN', translateCode: 'zh-CN' },
+  { name: 'Chinese (Traditional)', nativeLabel: '繁體中文', speechCode: 'zh-TW', translateCode: 'zh-TW' },
+  { name: 'Japanese', nativeLabel: '日本語', speechCode: 'ja-JP', translateCode: 'ja' },
+  { name: 'Korean', nativeLabel: '한국어', speechCode: 'ko-KR', translateCode: 'ko' },
+  { name: 'Hindi', nativeLabel: 'हिन्दी', speechCode: 'hi-IN', translateCode: 'hi' },
+  { name: 'Bengali', nativeLabel: 'বাংলা', speechCode: 'bn-BD', translateCode: 'bn' },
+  { name: 'Punjabi', nativeLabel: 'ਪੰਜਾਬੀ', speechCode: 'pa-IN', translateCode: 'pa' },
+  { name: 'Tamil', nativeLabel: 'தமிழ்', speechCode: 'ta-IN', translateCode: 'ta' },
+  { name: 'Telugu', nativeLabel: 'తెలుగు', speechCode: 'te-IN', translateCode: 'te' },
+  { name: 'Marathi', nativeLabel: 'मराठी', speechCode: 'mr-IN', translateCode: 'mr' },
+  { name: 'Gujarati', nativeLabel: 'ગુજરાતી', speechCode: 'gu-IN', translateCode: 'gu' },
+  { name: 'Malayalam', nativeLabel: 'മലയാളം', speechCode: 'ml-IN', translateCode: 'ml' },
+  { name: 'Thai', nativeLabel: 'ไทย', speechCode: 'th-TH', translateCode: 'th' },
+  { name: 'Vietnamese', nativeLabel: 'Tiếng Việt', speechCode: 'vi-VN', translateCode: 'vi' },
+  { name: 'Indonesian', nativeLabel: 'Bahasa Indonesia', speechCode: 'id-ID', translateCode: 'id' },
+  { name: 'Malay', nativeLabel: 'Bahasa Melayu', speechCode: 'ms-MY', translateCode: 'ms' },
+  { name: 'Filipino (Tagalog)', nativeLabel: 'Tagalog', speechCode: 'fil-PH', translateCode: 'tl' },
+  { name: 'Burmese', nativeLabel: 'မြန်မာဘာသာ', speechCode: 'my-MM', translateCode: 'my' },
+  { name: 'Khmer', nativeLabel: 'ភាសាខ្មែរ', speechCode: 'km-KH', translateCode: 'km' },
+  { name: 'Nepali', nativeLabel: 'नेपाली', speechCode: 'ne-NP', translateCode: 'ne' },
+  { name: 'Sinhala', nativeLabel: 'සිංහල', speechCode: 'si-LK', translateCode: 'si' },
+  { name: 'Mongolian', nativeLabel: 'Монгол', speechCode: 'mn-MN', translateCode: 'mn' },
+
+  // Africa & International
+  { name: 'Swahili', nativeLabel: 'Kiswahili', speechCode: 'sw-KE', translateCode: 'sw' },
+  { name: 'Amharic', nativeLabel: 'አማርኛ', speechCode: 'am-ET', translateCode: 'am' },
+  { name: 'Somali', nativeLabel: 'Soomaali', speechCode: 'so-SO', translateCode: 'so' },
+  { name: 'Hausa', nativeLabel: 'Hausa', speechCode: 'ha-NG', translateCode: 'ha' },
+  { name: 'Yoruba', nativeLabel: 'Yorùbá', speechCode: 'yo-NG', translateCode: 'yo' },
+  { name: 'Zulu', nativeLabel: 'isiZulu', speechCode: 'zu-ZA', translateCode: 'zu' },
+  { name: 'Afrikaans', nativeLabel: 'Afrikaans', speechCode: 'af-ZA', translateCode: 'af' },
+  { name: 'Esperanto', nativeLabel: 'Esperanto', speechCode: 'eo', translateCode: 'eo' },
 ];
+
+export function resolveTranslationLanguage(input: string): LanguageOption {
+  const q = input.trim().toLowerCase();
+  const exact = TRANSLATION_LANGUAGES.find(
+    (l) =>
+      l.name.toLowerCase() === q ||
+      l.nativeLabel.toLowerCase() === q ||
+      l.translateCode.toLowerCase() === q
+  );
+  if (exact) return exact;
+  const partial = TRANSLATION_LANGUAGES.find(
+    (l) => l.name.toLowerCase().includes(q) || l.nativeLabel.toLowerCase().includes(q)
+  );
+  if (partial) return partial;
+  return {
+    name: input.trim() || 'English',
+    nativeLabel: input.trim() || 'English',
+    speechCode: q.slice(0, 2) || 'en',
+    translateCode: q.slice(0, 2) || 'en',
+  };
+}
 
 export const DEFAULT_TRANSLATION_CONFIG: TranslationConfig = {
   targetLanguage: 'English',

@@ -85,6 +85,10 @@ export interface OmaraDesktopBridge {
       source: string;
     } | null;
   }>;
+  translateTexts: (
+    texts: string[],
+    targetCode: string
+  ) => Promise<{ translations: string[]; detectedLang: string }>;
   checkForUpdates: () => Promise<DesktopUpdateCheckResult>;
   openExternal: (url: string) => Promise<void>;
   showItemInFolder: (filePath: string) => Promise<void>;

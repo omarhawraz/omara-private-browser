@@ -77,6 +77,7 @@ import {
   DEFAULT_TRANSLATION_CONFIG,
   DEFAULT_VPN_CONFIG,
   loadLocalJson,
+  resolveTranslationLanguage,
   saveLocalJson,
   STARTER_FILES,
   STARTER_NOTES,
@@ -3392,20 +3393,62 @@ export default function App() {
         {openPopover === 'translate' && (
           <TranslatePopover
             config={translationConfig}
-            canTranslateCurrent={Boolean(activeTab.kind === 'web' && activeTab.webData)}
+            canTranslateCurrent={Boolean(
+              activeTab.kind === 'web' &&
+                (isDesktopApp ? activeTab.url.startsWith('http') : Boolean(activeTab.webData))
+            )}
             translating={Boolean(activeTab.translating)}
             showingTranslation={Boolean(activeTab.showingTranslation)}
             translatedData={activeTab.translatedData}
             translationError={activeTab.translationError}
             anchorBottom={isBottomToolbar}
             onUpdateConfig={setTranslationConfig}
-            onTranslateNow={(lang) => {
+            onTranslateNow={async (lang) => {
+              if (isDesktopApp && activeTab.kind === 'web') {
+                const ctrl = nativeControllersRef.current.get(activeTab.id);
+                if (!ctrl) return;
+                const resolved = resolveTranslationLanguage(lang);
+                updateTab(activeTab.id, (t) => ({
+                  ...t,
+                  translating: true,
+                  translationError: null,
+                }));
+                try {
+                  const res = await ctrl.translatePage(resolved.translateCode, Boolean(resolved.rtl));
+                  updateTab(activeTab.id, (t) => ({
+                    ...t,
+                    translating: false,
+                    showingTranslation: true,
+                    translationError: null,
+                    translatedData: {
+                      targetLanguage: resolved.name,
+                      detectedLanguage: res.detectedLang || 'Original',
+                      title: t.title,
+                      description: '',
+                      blocks: [],
+                      links: [],
+                    },
+                  }));
+                  showToast(`Translated page into ${resolved.name}`);
+                } catch (err) {
+                  updateTab(activeTab.id, (t) => ({
+                    ...t,
+                    translating: false,
+                    translationError:
+                      err instanceof Error ? err.message : 'Unable to translate this page.',
+                  }));
+                }
+                return;
+              }
               if (activeTab.kind === 'web' && activeTab.webData) {
-                translateTabPage(activeTab.id, activeTab.webData, lang);
+                void translateTabPage(activeTab.id, activeTab.webData, lang);
               }
             }}
             onShowOriginal={() => {
               cancelTabTranslation(activeTab.id);
+              if (isDesktopApp && activeTab.kind === 'web') {
+                void nativeControllersRef.current.get(activeTab.id)?.restoreOriginalPage();
+              }
               updateTab(activeTab.id, (t) => ({
                 ...t,
                 translating: false,

@@ -13,6 +13,11 @@ export interface NativeWebViewController {
   canGoForward: () => boolean;
   setAudioMuted: (muted: boolean) => void;
   extractPageText: () => Promise<{ title: string; url: string; text: string } | null>;
+  translatePage: (
+    targetCode: string,
+    isRtl?: boolean
+  ) => Promise<{ translatedCount: number; detectedLang: string }>;
+  restoreOriginalPage: () => Promise<void>;
 }
 
 interface NativeWebViewProps {
@@ -133,6 +138,87 @@ export default function NativeWebView({
           );
         } catch {
           return null;
+        }
+      },
+      translatePage: async (targetCode: string, isRtl = false) => {
+        const el = webviewRef.current;
+        if (!el || !isDomReadyRef.current || !window.omaraDesktop?.translateTexts) {
+          throw new Error('Page is not ready to translate yet.');
+        }
+
+        // 1. Collect visible text nodes from live DOM and cache originals for 1-click restore
+        const texts = await el.executeJavaScript<string[]>(`
+          (() => {
+            if (!window.__omaraTransCache) {
+              window.__omaraTransCache = { origDir: document.documentElement.getAttribute('dir'), nodes: [] };
+              const skipTags = new Set(['SCRIPT','STYLE','NOSCRIPT','CODE','PRE','TEXTAREA','INPUT','SVG','MATH']);
+              const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+              let node;
+              while ((node = walker.nextNode()) && window.__omaraTransCache.nodes.length < 220) {
+                const parent = node.parentElement;
+                if (!parent || skipTags.has(parent.tagName)) continue;
+                const val = (node.nodeValue || '').replace(/\\s+/g, ' ').trim();
+                if (val.length < 2 || val.length > 900) continue;
+                if (/^[\\d\\s.,:/%$€£+\\-–—()\\[\\]]+$/.test(val)) continue;
+                window.__omaraTransCache.nodes.push({ node, orig: node.nodeValue || '' });
+              }
+            }
+            return window.__omaraTransCache.nodes.map((entry) => entry.orig.trim());
+          })()
+        `);
+
+        if (!texts || texts.length === 0) {
+          return { translatedCount: 0, detectedLang: 'auto' };
+        }
+
+        const { translations, detectedLang } = await window.omaraDesktop.translateTexts(
+          texts,
+          targetCode
+        );
+
+        // 2. Apply translated strings cleanly back onto the live page
+        await el.executeJavaScript(`
+          (() => {
+            const cache = window.__omaraTransCache;
+            const list = ${JSON.stringify(translations)};
+            if (!cache || !Array.isArray(list)) return;
+            cache.nodes.forEach((entry, idx) => {
+              if (typeof list[idx] === 'string' && list[idx].trim()) {
+                entry.node.nodeValue = list[idx];
+              }
+            });
+            if (${isRtl ? 'true' : 'false'}) {
+              document.documentElement.setAttribute('dir', 'rtl');
+            } else if (cache.origDir) {
+              document.documentElement.setAttribute('dir', cache.origDir);
+            } else {
+              document.documentElement.removeAttribute('dir');
+            }
+          })()
+        `);
+
+        return { translatedCount: translations.length, detectedLang };
+      },
+      restoreOriginalPage: async () => {
+        const el = webviewRef.current;
+        if (!el || !isDomReadyRef.current) return;
+        try {
+          await el.executeJavaScript(`
+            (() => {
+              const cache = window.__omaraTransCache;
+              if (!cache) return;
+              cache.nodes.forEach((entry) => {
+                entry.node.nodeValue = entry.orig;
+              });
+              if (cache.origDir) {
+                document.documentElement.setAttribute('dir', cache.origDir);
+              } else {
+                document.documentElement.removeAttribute('dir');
+              }
+            })()
+          `);
+        } catch {
+          // ignore
         }
       },
     };

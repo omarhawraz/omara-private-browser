@@ -19,6 +19,7 @@ import {
   type DesktopShieldConfig,
 } from './adblock';
 import { runOmaraPrivateSearch } from './search';
+import { translateTextBatch } from './translate';
 
 const OMARA_PARTITION = 'persist:omara';
 const OMARA_EPHEMERAL_PARTITION = 'omara-ephemeral';
@@ -674,6 +675,13 @@ ipcMain.handle(
   'omara:private-search',
   async (_event, query: string, familySafe = false) => {
     return runOmaraPrivateSearch(query, Boolean(familySafe));
+  }
+);
+
+ipcMain.handle(
+  'omara:translate-texts',
+  async (_event, texts: string[], targetCode: string) => {
+    return translateTextBatch(texts, targetCode);
   }
 );
 

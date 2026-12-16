@@ -69,6 +69,11 @@ const omaraDesktopApi = {
       source: string;
     } | null;
   }> => ipcRenderer.invoke('omara:private-search', query, Boolean(familySafe)),
+  translateTexts: (
+    texts: string[],
+    targetCode: string
+  ): Promise<{ translations: string[]; detectedLang: string }> =>
+    ipcRenderer.invoke('omara:translate-texts', texts, targetCode),
   checkForUpdates: (): Promise<DesktopUpdateCheckResult> =>
     ipcRenderer.invoke('omara:check-for-updates'),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('omara:open-external', url),

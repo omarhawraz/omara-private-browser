@@ -643,7 +643,7 @@ export function TranslatePopover({
           </div>
         </div>
 
-        {/* Expandable All-Languages Picker */}
+        {/* Expandable Searchable All-Languages Picker (80+ Languages) */}
         <div>
           <button
             type="button"
@@ -651,64 +651,74 @@ export function TranslatePopover({
             className="text-xs font-medium hover:underline cursor-pointer"
             style={{ color: 'var(--omara-accent-text)' }}
           >
-            {showLanguagePicker ? 'Hide other languages' : 'Choose another language...'}
+            {showLanguagePicker
+              ? 'Hide language list'
+              : `Choose from all ${TRANSLATION_LANGUAGES.length} languages...`}
           </button>
 
           {showLanguagePicker && (
-            <div className="mt-2 space-y-2">
-              <select
-                aria-label="Choose translation language"
-                value=""
-                disabled={!canTranslateCurrent}
-                onChange={(e) => {
-                  if (e.target.value) pickLanguage(e.target.value);
+            <div className="omara-popover-enter mt-2 space-y-2">
+              <input
+                type="text"
+                value={customLang}
+                onChange={(e) => setCustomLang(e.target.value)}
+                placeholder={`Search ${TRANSLATION_LANGUAGES.length} languages (e.g. Kurmanji, Urdu, Japanese)...`}
+                className="w-full px-2.5 py-1.5 text-xs border rounded-lg text-neutral-900 dark:text-neutral-100 focus:outline-none"
+                style={{
+                  backgroundColor: 'var(--omara-omnibox)',
+                  borderColor: 'var(--omara-border)',
                 }}
-                className="w-full text-xs border rounded-lg px-2.5 py-2 text-neutral-900 dark:text-neutral-100 disabled:opacity-45"
+              />
+
+              <div
+                className="max-h-44 overflow-y-auto rounded-lg border divide-y divide-black/5 dark:divide-white/5"
                 style={{
                   backgroundColor: 'var(--omara-omnibox)',
                   borderColor: 'var(--omara-border)',
                 }}
               >
-                <option value="">Select from all languages...</option>
-                {TRANSLATION_LANGUAGES.map((lang) => (
-                  <option key={lang.name} value={lang.name}>
-                    {lang.name} ({lang.nativeLabel})
-                  </option>
-                ))}
-              </select>
-
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  if (!customLang.trim()) return;
-                  pickLanguage(customLang);
-                  setCustomLang('');
-                }}
-                className="flex items-center gap-1.5"
-              >
-                <input
-                  type="text"
-                  value={customLang}
-                  onChange={(e) => setCustomLang(e.target.value)}
-                  placeholder="Any language (e.g., Urdu, Kurdish Kurmanji)"
-                  className="flex-1 min-w-0 px-2.5 py-1.5 text-xs border rounded-lg text-neutral-900 dark:text-neutral-100 focus:outline-none"
-                  style={{
-                    backgroundColor: 'var(--omara-omnibox)',
-                    borderColor: 'var(--omara-border)',
-                  }}
-                />
-                <button
-                  type="submit"
-                  disabled={!canTranslateCurrent || !customLang.trim()}
-                  className="px-2.5 py-1.5 text-xs font-semibold hover:opacity-90 disabled:opacity-45 rounded-lg cursor-pointer shrink-0"
-                  style={{
-                    backgroundColor: 'var(--omara-accent)',
-                    color: 'var(--omara-accent-fg)',
-                  }}
-                >
-                  Go
-                </button>
-              </form>
+                {TRANSLATION_LANGUAGES.filter((lang) => {
+                  const q = customLang.trim().toLowerCase();
+                  if (!q) return true;
+                  return (
+                    lang.name.toLowerCase().includes(q) ||
+                    lang.nativeLabel.toLowerCase().includes(q) ||
+                    lang.translateCode.toLowerCase().includes(q)
+                  );
+                }).map((lang) => {
+                  const isCurrent =
+                    showingTranslation &&
+                    activeTarget.toLowerCase() === lang.name.toLowerCase();
+                  return (
+                    <button
+                      key={lang.name}
+                      type="button"
+                      disabled={!canTranslateCurrent}
+                      onClick={() => {
+                        pickLanguage(lang.name);
+                        setCustomLang('');
+                      }}
+                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left text-xs hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer disabled:opacity-45"
+                      style={
+                        isCurrent
+                          ? {
+                              backgroundColor: 'var(--omara-accent-soft)',
+                              color: 'var(--omara-accent-text)',
+                              fontWeight: 600,
+                            }
+                          : undefined
+                      }
+                    >
+                      <span className="truncate text-neutral-900 dark:text-neutral-100">
+                        {lang.name}
+                      </span>
+                      <span className="text-[11px] text-neutral-500 dark:text-neutral-400 shrink-0">
+                        {lang.nativeLabel}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
