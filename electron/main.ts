@@ -471,6 +471,44 @@ app.on('web-contents-created', (_event, contents) => {
 
   contents.setUserAgent(getCleanChromeUserAgent());
 
+  // Forward global browser shortcuts even when a website inside <webview> has focus
+  contents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown' || !mainWindow || mainWindow.isDestroyed()) return;
+    const mod = process.platform === 'darwin' ? input.meta : input.control;
+    const key = (input.key || '').toLowerCase();
+
+    let shortcut: string | null = null;
+    if (input.key === 'F5' && !mod && !input.alt) {
+      shortcut = 'reload';
+    } else if (input.alt && !mod && input.key === 'ArrowLeft') {
+      shortcut = 'back';
+    } else if (input.alt && !mod && input.key === 'ArrowRight') {
+      shortcut = 'forward';
+    } else if (mod && !input.alt) {
+      if (key === 't' && input.shift) shortcut = 'reopen-tab';
+      else if (key === 't') shortcut = 'new-tab';
+      else if (key === 'w') shortcut = 'close-tab';
+      else if (key === 'l') shortcut = 'focus-address';
+      else if (key === 'f') shortcut = 'find';
+      else if (key === 'k') shortcut = 'command-palette';
+      else if (key === 'r') shortcut = 'reload';
+      else if (key === 'h') shortcut = 'history';
+      else if (key === 'j') shortcut = 'downloads';
+      else if (key === '=' || key === '+') shortcut = 'zoom-in';
+      else if (key === '-') shortcut = 'zoom-out';
+      else if (key === '0') shortcut = 'zoom-reset';
+      else if (input.key === 'Tab' && input.shift) shortcut = 'prev-tab';
+      else if (input.key === 'Tab') shortcut = 'next-tab';
+      else if (process.platform === 'darwin' && key === '[') shortcut = 'back';
+      else if (process.platform === 'darwin' && key === ']') shortcut = 'forward';
+    }
+
+    if (shortcut) {
+      event.preventDefault();
+      mainWindow.webContents.send('omara:shortcut', shortcut);
+    }
+  });
+
   contents.setWindowOpenHandler(({ url }) => {
     if (!url || (!url.startsWith('http://') && !url.startsWith('https://'))) {
       return { action: 'deny' };

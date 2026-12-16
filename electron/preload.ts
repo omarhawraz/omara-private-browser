@@ -119,6 +119,11 @@ const omaraDesktopApi = {
     ipcRenderer.on('omara:navigate-gesture', listener);
     return () => ipcRenderer.removeListener('omara:navigate-gesture', listener);
   },
+  onShortcut: (callback: (shortcut: string) => void): (() => void) => {
+    const listener = (_e: Electron.IpcRendererEvent, shortcut: string) => callback(shortcut);
+    ipcRenderer.on('omara:shortcut', listener);
+    return () => ipcRenderer.removeListener('omara:shortcut', listener);
+  },
 };
 
 contextBridge.exposeInMainWorld('omaraDesktop', omaraDesktopApi);

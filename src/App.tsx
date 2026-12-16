@@ -132,11 +132,10 @@ import SearchSuggestionsDropdown, {
   type SuggestionRow,
   useSearchSuggestions,
 } from './components/SearchSuggestionsDropdown';
-import BurnOverlay, {
-  BURN_ANIMATION_STYLES,
-  type BurnAnimationStyle,
-} from './components/BurnOverlay';
+import BurnOverlay from './components/BurnOverlay';
 import SwipeGestureOverlay, { type SwipeGestureState } from './components/SwipeGestureOverlay';
+import FindInPageBar from './components/FindInPageBar';
+import TabContextMenu from './components/TabContextMenu';
 import { buildThemeCssVars, resolveBrowserTheme } from './utils/browserTheme';
 import { parseBookmarksHtml } from './utils/bookmarkImport';
 import type { DesktopUpdateCheckResult } from './types/electron';
@@ -1891,6 +1890,7 @@ export default function App() {
       patch: {
         url?: string;
         title?: string;
+        favicon?: string;
         loading?: boolean;
         canGoBack?: boolean;
         canGoForward?: boolean;
@@ -1916,6 +1916,7 @@ export default function App() {
         ...t,
         url: patch.url ?? t.url,
         title: patch.title ?? t.title,
+        favicon: patch.favicon ?? t.favicon,
         loading: patch.loading ?? t.loading,
         nativeCanGoBack: patch.canGoBack ?? t.nativeCanGoBack,
         nativeCanGoForward: patch.canGoForward ?? t.nativeCanGoForward,
@@ -2195,37 +2196,248 @@ export default function App() {
     }
   };
 
-  const [burnAnimStyle, setBurnAnimStyle] = useState<BurnAnimationStyle>(() => {
-    try {
-      const saved = localStorage.getItem('omara_burn_anim_style_v1');
-      if (saved === 'flame' || saved === 'vortex' || saved === 'ash') return saved;
-    } catch {
-      // ignore
-    }
-    return 'flame';
+  const [activeBurn, setActiveBurn] = useState<{ tabCount: number } | null>(null);
+  const [findOpen, setFindOpen] = useState<boolean>(false);
+  const [findQuery, setFindQuery] = useState<string>('');
+  const [findMatch, setFindMatch] = useState<{ activeMatchOrdinal: number; matches: number }>({
+    activeMatchOrdinal: 0,
+    matches: 0,
   });
-  const [activeBurn, setActiveBurn] = useState<{
-    tabCount: number;
-    style: BurnAnimationStyle;
+  const [hoverLinkUrl, setHoverLinkUrl] = useState<string>('');
+  const [tabContextMenu, setTabContextMenu] = useState<{
+    tabId: string;
+    x: number;
+    y: number;
   } | null>(null);
 
-  const handleSelectBurnStyle = useCallback((next: BurnAnimationStyle) => {
-    setBurnAnimStyle(next);
-    try {
-      localStorage.setItem('omara_burn_anim_style_v1', next);
-    } catch {
-      // ignore
+  // Clear hover link preview and find state cleanly when switching tabs
+  useEffect(() => {
+    setHoverLinkUrl('');
+  }, [activeTabId]);
+
+  const handleCloseFind = useCallback(() => {
+    setFindOpen(false);
+    setFindQuery('');
+    setFindMatch({ activeMatchOrdinal: 0, matches: 0 });
+    nativeControllersRef.current.get(activeTabId)?.stopFindInPage();
+  }, [activeTabId]);
+
+  const handleFindQueryChange = useCallback(
+    (next: string) => {
+      setFindQuery(next);
+      if (!next.trim()) {
+        setFindMatch({ activeMatchOrdinal: 0, matches: 0 });
+        nativeControllersRef.current.get(activeTabId)?.stopFindInPage();
+        return;
+      }
+      const ctrl = nativeControllersRef.current.get(activeTabId);
+      if (ctrl) {
+        ctrl.findInPage(next, { forward: true, findNext: false });
+      }
+    },
+    [activeTabId]
+  );
+
+  const handleFindNext = useCallback(
+    (forward: boolean) => {
+      const q = findQuery.trim();
+      if (!q) return;
+      const ctrl = nativeControllersRef.current.get(activeTabId);
+      if (ctrl) {
+        ctrl.findInPage(q, { forward, findNext: true });
+      } else if (typeof window !== 'undefined' && 'find' in window) {
+        (window as Window & { find?: (s: string, cs?: boolean, back?: boolean) => boolean }).find?.(
+          q,
+          false,
+          !forward
+        );
+      }
+    },
+    [activeTabId, findQuery]
+  );
+
+  const handleAdjustZoom = useCallback(
+    (mode: 'in' | 'out' | 'reset') => {
+      updateTab(activeTabId, (t) => {
+        const current = t.zoomFactor ?? 1;
+        const next =
+          mode === 'reset'
+            ? 1
+            : mode === 'in'
+              ? Math.min(2, Math.round((current + 0.1) * 10) / 10)
+              : Math.max(0.5, Math.round((current - 0.1) * 10) / 10);
+        return { ...t, zoomFactor: next };
+      });
+    },
+    [activeTabId, updateTab]
+  );
+
+  const handleDuplicateTab = useCallback(
+    (tabId: string) => {
+      const source = tabs.find((t) => t.id === tabId);
+      if (!source) return;
+      openInNewTab(source.url);
+    },
+    [tabs, openInNewTab]
+  );
+
+  const handleReloadSpecificTab = useCallback(
+    (tabId: string) => {
+      const target = tabs.find((t) => t.id === tabId);
+      if (!target) return;
+      if (isDesktopApp && target.kind === 'web') {
+        const ctrl = nativeControllersRef.current.get(tabId);
+        if (ctrl) {
+          ctrl.reload();
+          return;
+        }
+      }
+      if (target.kind === 'search' && target.searchData) {
+        executeNavigation(tabId, target.searchData.query, false);
+      } else if (target.kind === 'web') {
+        executeNavigation(tabId, target.url, false);
+      }
+    },
+    [tabs, isDesktopApp, executeNavigation]
+  );
+
+  const handleSleepSingleTab = useCallback(
+    (tabId: string) => {
+      if (tabId === activeTabId) return;
+      updateTab(tabId, (t) => ({ ...t, sleeping: true }));
+      showToast('Tab put to sleep to save RAM.');
+    },
+    [activeTabId, updateTab, showToast]
+  );
+
+  const handleCloseOtherTabs = useCallback(
+    (keepId: string) => {
+      setTabs((prev) => {
+        const kept = prev.filter((t) => t.id === keepId || t.pinned);
+        return kept.length > 0 ? kept : prev.slice(0, 1);
+      });
+      setActiveTabId(keepId);
+    },
+    []
+  );
+
+  const handleCloseTabsToRight = useCallback(
+    (anchorId: string) => {
+      setTabs((prev) => {
+        const idx = prev.findIndex((t) => t.id === anchorId);
+        if (idx === -1) return prev;
+        const kept = prev.filter((t, i) => i <= idx || t.pinned);
+        if (!kept.some((t) => t.id === activeTabId)) {
+          setActiveTabId(anchorId);
+        }
+        return kept;
+      });
+    },
+    [activeTabId]
+  );
+
+  // Unified shortcut dispatcher (works both in main UI AND forwarded from inside live <webview> sites)
+  const shortcutActionRef = useRef<(action: string) => void>(() => {});
+  shortcutActionRef.current = (action: string) => {
+    switch (action) {
+      case 'new-tab':
+        openInNewTab('omara://newtab');
+        break;
+      case 'close-tab':
+        closeTab(activeTabId);
+        break;
+      case 'reopen-tab':
+        if (closedTabs.length > 0) handleReopenClosedTab(closedTabs[0]);
+        break;
+      case 'focus-address':
+        omniboxRef.current?.focus();
+        omniboxRef.current?.select();
+        break;
+      case 'find':
+        setFindOpen(true);
+        break;
+      case 'command-palette':
+        setOpenPopover(null);
+        setShowCommandPalette((v) => !v);
+        break;
+      case 'reload':
+        handleReload();
+        break;
+      case 'history':
+        executeNavigation(activeTabId, 'omara://history');
+        break;
+      case 'downloads':
+        executeNavigation(activeTabId, 'omara://downloads');
+        break;
+      case 'zoom-in':
+        handleAdjustZoom('in');
+        break;
+      case 'zoom-out':
+        handleAdjustZoom('out');
+        break;
+      case 'zoom-reset':
+        handleAdjustZoom('reset');
+        break;
+      case 'back':
+        handleGestureNavigate('back');
+        break;
+      case 'forward':
+        handleGestureNavigate('forward');
+        break;
+      case 'next-tab':
+      case 'prev-tab': {
+        if (tabs.length <= 1) break;
+        const idx = tabs.findIndex((t) => t.id === activeTabId);
+        const nextIdx =
+          action === 'next-tab'
+            ? (idx + 1) % tabs.length
+            : (idx - 1 + tabs.length) % tabs.length;
+        switchToTab(tabs[nextIdx].id);
+        break;
+      }
+      default:
+        break;
     }
+  };
+
+  useEffect(() => {
+    const offShortcut = window.omaraDesktop?.onShortcut?.((action) => {
+      shortcutActionRef.current(action);
+    });
+
+    const onExtraKeyDown = (e: KeyboardEvent) => {
+      const mod = e.ctrlKey || e.metaKey;
+      const key = e.key.toLowerCase();
+      if (e.key === 'F5' && !mod && !e.altKey) {
+        e.preventDefault();
+        shortcutActionRef.current('reload');
+      } else if (mod && !e.altKey && key === 'f') {
+        e.preventDefault();
+        shortcutActionRef.current('find');
+      } else if (mod && !e.altKey && (key === '=' || key === '+')) {
+        e.preventDefault();
+        shortcutActionRef.current('zoom-in');
+      } else if (mod && !e.altKey && key === '-') {
+        e.preventDefault();
+        shortcutActionRef.current('zoom-out');
+      } else if (mod && !e.altKey && key === '0') {
+        e.preventDefault();
+        shortcutActionRef.current('zoom-reset');
+      } else if (e.ctrlKey && e.key === 'Tab') {
+        e.preventDefault();
+        shortcutActionRef.current(e.shiftKey ? 'prev-tab' : 'next-tab');
+      }
+    };
+
+    window.addEventListener('keydown', onExtraKeyDown);
+    return () => {
+      offShortcut?.();
+      window.removeEventListener('keydown', onExtraKeyDown);
+    };
   }, []);
 
   const performClearSessionData = useCallback(() => {
     clearAllBrowserStorage();
-    // Preserve the user's chosen burn animation preference across burns
-    try {
-      localStorage.setItem('omara_burn_anim_style_v1', burnAnimStyle);
-    } catch {
-      // ignore
-    }
     if (isDesktopApp) {
       void window.omaraDesktop?.burnSession();
     }
@@ -2241,6 +2453,8 @@ export default function App() {
       scriptsIsolated: 0,
     });
     setOpenPopover(null);
+    setFindOpen(false);
+    setFindQuery('');
     setSplitPane(null);
     setShowNotesDrawer(false);
     setShowMobileTabs(false);
@@ -2265,14 +2479,14 @@ export default function App() {
     setPausedExtensionHosts([]);
     setDownloads([]);
     void clearAllDownloadBytes();
-  }, [burnAnimStyle, isDesktopApp]);
+  }, [isDesktopApp]);
 
   const handleClearSession = () => {
     if (activeBurn) return;
     setOpenPopover(null);
     setShowMobileTabs(false);
     setShowCommandPalette(false);
-    setActiveBurn({ tabCount: tabs.length, style: burnAnimStyle });
+    setActiveBurn({ tabCount: tabs.length });
   };
 
   const handleDeleteHistoryEntry = useCallback((id: string) => {
@@ -2675,7 +2889,19 @@ export default function App() {
         ? 'w-72'
         : 'w-56';
 
-  const renderTabIcon = (kind: BrowserTab['kind']) => {
+  const renderTabIcon = (kind: BrowserTab['kind'], favicon?: string) => {
+    if (kind === 'web' && favicon) {
+      return (
+        <img
+          src={favicon}
+          alt=""
+          className="w-3.5 h-3.5 rounded-[3px] object-contain shrink-0"
+          onError={(e) => {
+            (e.currentTarget as HTMLImageElement).style.display = 'none';
+          }}
+        />
+      );
+    }
     if (kind === 'sheets') {
       return <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />;
     }
@@ -2844,7 +3070,18 @@ export default function App() {
               <div
                 onClick={() => switchToTab(tab.id)}
                 onDoubleClick={() => handleTogglePinTab(tab.id)}
-                title={tab.pinned ? `${tab.title} (Pinned — double-click to unpin)` : tab.title}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setTabContextMenu({ tabId: tab.id, x: e.clientX, y: e.clientY });
+                }}
+                title={
+                  tab.sleeping
+                    ? `${tab.title} (Sleeping to save RAM — click to wake)`
+                    : tab.pinned
+                      ? `${tab.title} (Pinned — double-click to unpin)`
+                      : tab.title
+                }
                 style={
                   isActive
                     ? {
@@ -2869,9 +3106,9 @@ export default function App() {
                       ? 'font-medium -mt-px z-10'
                       : 'font-medium -mb-px z-10'
                     : 'omara-tab-inactive mb-0.5 rounded-[8px]'
-                }`}
+                } ${tab.sleeping && !isActive ? 'opacity-65' : ''}`}
               >
-                {renderTabIcon(tab.kind)}
+                {renderTabIcon(tab.kind, tab.favicon)}
                 <span className="truncate flex-1">{tab.title}</span>
 
                 {(tab.isAudible || tab.isMuted) && (
@@ -3079,6 +3316,11 @@ export default function App() {
               <div
                 key={tab.id}
                 onClick={() => switchToTab(tab.id)}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setTabContextMenu({ tabId: tab.id, x: e.clientX, y: e.clientY });
+                }}
                 style={
                   isActive
                     ? {
@@ -3091,9 +3333,9 @@ export default function App() {
                   layout.density === 'compact' ? 'py-1.5' : 'py-2'
                 } rounded-lg text-xs cursor-pointer transition-colors ${
                   isActive ? 'font-medium shadow-xs' : 'omara-tab-inactive'
-                }`}
+                } ${tab.sleeping && !isActive ? 'opacity-65' : ''}`}
               >
-                {renderTabIcon(tab.kind)}
+                {renderTabIcon(tab.kind, tab.favicon)}
                 <span className="truncate flex-1">{tab.title}</span>
                 <button
                   type="button"
@@ -3360,6 +3602,22 @@ export default function App() {
             className="md:hidden p-1.5 rounded-md omara-chrome-btn transition-colors cursor-pointer shrink-0"
           >
             <RotateCw className={`w-4 h-4 ${activeTab.loading ? 'animate-spin' : ''}`} />
+          </button>
+        )}
+
+        {activeTab.kind === 'web' && (activeTab.zoomFactor ?? 1) !== 1 && (
+          <button
+            type="button"
+            onClick={() => handleAdjustZoom('reset')}
+            title="Click to reset zoom to 100% (Ctrl+0)"
+            aria-label="Reset zoom"
+            style={{
+              backgroundColor: 'var(--omara-accent-soft)',
+              color: 'var(--omara-accent-text)',
+            }}
+            className="px-1.5 py-0.5 rounded-md text-[11px] font-mono tabular-nums font-semibold cursor-pointer shrink-0"
+          >
+            {Math.round((activeTab.zoomFactor ?? 1) * 100)}%
           </button>
         )}
 
@@ -3705,32 +3963,6 @@ export default function App() {
               </div>
             </div>
 
-            <div className="mt-3 pt-2.5 border-t border-neutral-200/80 dark:border-neutral-700/70">
-              <div className="text-[10.5px] font-medium text-neutral-500 dark:text-neutral-400 mb-1.5">
-                Burn animation
-              </div>
-              <div className="grid grid-cols-3 gap-1">
-                {BURN_ANIMATION_STYLES.map((opt) => {
-                  const selected = burnAnimStyle === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => handleSelectBurnStyle(opt.id)}
-                      title={opt.desc}
-                      className={`px-2 py-1.5 rounded-lg text-[10.5px] font-medium transition-colors cursor-pointer ${
-                        selected
-                          ? 'bg-[#de5833]/14 text-[#de5833] dark:text-[#ff815e] ring-1 ring-[#de5833]/40'
-                          : 'bg-neutral-100 dark:bg-neutral-800/80 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200/70 dark:hover:bg-neutral-700/80'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-
             <div className="mt-3.5 flex items-center justify-end gap-2">
               <button
                 type="button"
@@ -4047,7 +4279,19 @@ export default function App() {
   );
 
   const activeViewportContent = (
-    <div className="relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+    <div
+      className={`relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden ${
+        activeBurn ? 'omara-burning-scorch' : ''
+      }`}
+    >
+      {/* Razor-thin silky page loading progress bar along top edge */}
+      {activeTab.loading && (
+        <div
+          aria-hidden="true"
+          className="omara-loading-bar pointer-events-none absolute top-0 left-0 right-0 h-[2.5px] z-30"
+        />
+      )}
+
       {isDesktopApp &&
         tabs
           .filter((tab) => tab.kind === 'web' && !tab.sleeping)
@@ -4059,13 +4303,43 @@ export default function App() {
               active={tab.id === activeTab.id && activeTab.kind === 'web'}
               ephemeral={ephemeral}
               textScale={textScale}
+              zoomFactor={tab.zoomFactor ?? 1}
               isMuted={tab.isMuted}
               preloadUrl={webviewPreloadUrl}
               onStateChange={handleNativeWebViewStateChange}
               onRegisterController={registerNativeController}
               onSwipeGesture={handleWebViewSwipeGesture}
+              onFindResult={tab.id === activeTab.id ? setFindMatch : undefined}
+              onHoverLink={tab.id === activeTab.id ? setHoverLinkUrl : undefined}
             />
           ))}
+
+      {/* Floating Ctrl+F Find-in-Page Bar */}
+      {findOpen && (
+        <FindInPageBar
+          query={findQuery}
+          activeMatch={findMatch.activeMatchOrdinal}
+          totalMatches={findMatch.matches}
+          onChangeQuery={handleFindQueryChange}
+          onFindNext={handleFindNext}
+          onClose={handleCloseFind}
+        />
+      )}
+
+      {/* Bottom-left Hover Link URL Preview Pill (phishing protection & native browser feel) */}
+      {hoverLinkUrl && (
+        <div
+          aria-hidden="true"
+          style={{
+            backgroundColor: 'var(--omara-ntp-surface)',
+            borderColor: 'var(--omara-border)',
+            color: 'var(--omara-toolbar-muted)',
+          }}
+          className="pointer-events-none absolute left-2 bottom-2 z-30 max-w-[65%] truncate px-2.5 py-1 rounded-lg border shadow-md text-[11px] font-mono backdrop-blur-md"
+        >
+          {hoverLinkUrl}
+        </div>
+      )}
 
       {!(isDesktopApp && activeTab.kind === 'web') && (
       <div key={activeTab.id} className={`h-full w-full ${tabPanelAnimationClass}`}>
@@ -5047,9 +5321,33 @@ export default function App() {
         onNavigate={handleGestureNavigate}
       />
 
+      {tabContextMenu && (() => {
+        const ctxTab = tabs.find((t) => t.id === tabContextMenu.tabId);
+        if (!ctxTab) return null;
+        const ctxIdx = tabs.findIndex((t) => t.id === ctxTab.id);
+        return (
+          <TabContextMenu
+            x={tabContextMenu.x}
+            y={tabContextMenu.y}
+            tab={ctxTab}
+            isActive={ctxTab.id === activeTab.id}
+            canCloseOthers={tabs.some((t) => t.id !== ctxTab.id && !t.pinned)}
+            canCloseToRight={tabs.some((t, i) => i > ctxIdx && !t.pinned)}
+            onReload={() => handleReloadSpecificTab(ctxTab.id)}
+            onDuplicate={() => handleDuplicateTab(ctxTab.id)}
+            onTogglePin={() => handleTogglePinTab(ctxTab.id)}
+            onToggleMute={() => handleToggleMuteTab(ctxTab.id)}
+            onSleepTab={() => handleSleepSingleTab(ctxTab.id)}
+            onCloseOthers={() => handleCloseOtherTabs(ctxTab.id)}
+            onCloseToRight={() => handleCloseTabsToRight(ctxTab.id)}
+            onCloseTab={() => closeTab(ctxTab.id)}
+            onCloseMenu={() => setTabContextMenu(null)}
+          />
+        );
+      })()}
+
       {activeBurn && (
         <BurnOverlay
-          style={activeBurn.style}
           tabCount={activeBurn.tabCount}
           onPeakWipe={performClearSessionData}
           onComplete={() => {

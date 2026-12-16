@@ -12,6 +12,8 @@ export interface NativeWebViewController {
   canGoBack: () => boolean;
   canGoForward: () => boolean;
   setAudioMuted: (muted: boolean) => void;
+  findInPage: (text: string, options?: { forward?: boolean; findNext?: boolean }) => void;
+  stopFindInPage: () => void;
   extractPageText: () => Promise<{ title: string; url: string; text: string } | null>;
   translatePage: (
     targetCode: string,
@@ -26,6 +28,7 @@ interface NativeWebViewProps {
   active: boolean;
   ephemeral: boolean;
   textScale: TextScale;
+  zoomFactor?: number;
   isMuted?: boolean;
   preloadUrl?: string;
   onStateChange: (
@@ -33,6 +36,7 @@ interface NativeWebViewProps {
     patch: {
       url?: string;
       title?: string;
+      favicon?: string;
       loading?: boolean;
       canGoBack?: boolean;
       canGoForward?: boolean;
@@ -46,6 +50,8 @@ interface NativeWebViewProps {
     direction: 'back' | 'forward';
     progress: number;
   }) => void;
+  onFindResult?: (result: { activeMatchOrdinal: number; matches: number }) => void;
+  onHoverLink?: (url: string) => void;
 }
 
 export default function NativeWebView({
@@ -54,11 +60,14 @@ export default function NativeWebView({
   active,
   ephemeral,
   textScale,
+  zoomFactor = 1,
   isMuted = false,
   preloadUrl,
   onStateChange,
   onRegisterController,
   onSwipeGesture,
+  onFindResult,
+  onHoverLink,
 }: NativeWebViewProps) {
   const webviewRef = useRef<ElectronWebViewElement | null>(null);
   const initialUrlRef = useRef<string>(url);
@@ -129,6 +138,31 @@ export default function NativeWebView({
           } catch {
             // ignore
           }
+        }
+      },
+      findInPage: (text: string, options?: { forward?: boolean; findNext?: boolean }) => {
+        const el = webviewRef.current;
+        if (!el || !isDomReadyRef.current) return;
+        try {
+          if (!text.trim()) {
+            el.stopFindInPage('clearSelection');
+          } else {
+            el.findInPage(text, {
+              forward: options?.forward ?? true,
+              findNext: options?.findNext ?? false,
+            });
+          }
+        } catch {
+          // ignore
+        }
+      },
+      stopFindInPage: () => {
+        const el = webviewRef.current;
+        if (!el || !isDomReadyRef.current) return;
+        try {
+          el.stopFindInPage('clearSelection');
+        } catch {
+          // ignore
         }
       },
       extractPageText: async () => {
@@ -233,17 +267,18 @@ export default function NativeWebView({
     return () => onRegisterController(tabId, null);
   }, [tabId, onRegisterController]);
 
-  // Apply textScale zoom factor natively to Chromium
+  // Apply textScale + per-tab zoomFactor natively to Chromium
   useEffect(() => {
     const el = webviewRef.current;
     if (!el || !isDomReadyRef.current) return;
-    const factor = textScale === 'xlarge' ? 1.24 : textScale === 'large' ? 1.12 : 1.0;
+    const baseFactor = textScale === 'xlarge' ? 1.24 : textScale === 'large' ? 1.12 : 1.0;
+    const combined = Math.min(2.5, Math.max(0.5, baseFactor * zoomFactor));
     try {
-      el.setZoomFactor(factor);
+      el.setZoomFactor(combined);
     } catch {
       // Ignore if guest is resetting
     }
-  }, [textScale]);
+  }, [textScale, zoomFactor]);
 
   // Apply mute state natively to Chromium audio
   useEffect(() => {
@@ -272,7 +307,7 @@ export default function NativeWebView({
     }
   }, [url]);
 
-  // Wire Chromium webview lifecycle & audio events
+  // Wire Chromium webview lifecycle, favicon, find-in-page, hover link, & audio events
   useEffect(() => {
     const el = webviewRef.current;
     if (!el) return;
@@ -290,9 +325,10 @@ export default function NativeWebView({
 
     const handleDomReady = () => {
       isDomReadyRef.current = true;
-      const factor = textScale === 'xlarge' ? 1.24 : textScale === 'large' ? 1.12 : 1.0;
+      const baseFactor = textScale === 'xlarge' ? 1.24 : textScale === 'large' ? 1.12 : 1.0;
+      const combined = Math.min(2.5, Math.max(0.5, baseFactor * zoomFactor));
       try {
-        el.setZoomFactor(factor);
+        el.setZoomFactor(combined);
         el.setAudioMuted(Boolean(isMuted));
       } catch {
         // Ignore
@@ -334,6 +370,31 @@ export default function NativeWebView({
       const titleEvent = event as Event & { title?: string };
       if (titleEvent.title) {
         onStateChange(tabId, { title: titleEvent.title });
+      }
+    };
+
+    const handleFaviconUpdate = (event: Event) => {
+      const favEvent = event as Event & { favicons?: string[] };
+      const best = favEvent.favicons?.find((f) => typeof f === 'string' && f.startsWith('http'));
+      if (best) {
+        onStateChange(tabId, { favicon: best });
+      }
+    };
+
+    const handleTargetUrl = (event: Event) => {
+      const targetEvent = event as Event & { url?: string };
+      onHoverLink?.(targetEvent.url || '');
+    };
+
+    const handleFoundInPage = (event: Event) => {
+      const findEvent = event as Event & {
+        result?: { activeMatchOrdinal?: number; matches?: number };
+      };
+      if (findEvent.result && onFindResult) {
+        onFindResult({
+          activeMatchOrdinal: findEvent.result.activeMatchOrdinal ?? 0,
+          matches: findEvent.result.matches ?? 0,
+        });
       }
     };
 
@@ -384,6 +445,9 @@ export default function NativeWebView({
     el.addEventListener('did-navigate', handleNavigate);
     el.addEventListener('did-navigate-in-page', handleNavigate);
     el.addEventListener('page-title-updated', handleTitleUpdate);
+    el.addEventListener('page-favicon-updated', handleFaviconUpdate);
+    el.addEventListener('update-target-url', handleTargetUrl);
+    el.addEventListener('found-in-page', handleFoundInPage);
     el.addEventListener('media-started-playing', handleMediaStart);
     el.addEventListener('media-paused', handleMediaPause);
     el.addEventListener('did-fail-load', handleFailLoad);
@@ -396,12 +460,15 @@ export default function NativeWebView({
       el.removeEventListener('did-navigate', handleNavigate);
       el.removeEventListener('did-navigate-in-page', handleNavigate);
       el.removeEventListener('page-title-updated', handleTitleUpdate);
+      el.removeEventListener('page-favicon-updated', handleFaviconUpdate);
+      el.removeEventListener('update-target-url', handleTargetUrl);
+      el.removeEventListener('found-in-page', handleFoundInPage);
       el.removeEventListener('media-started-playing', handleMediaStart);
       el.removeEventListener('media-paused', handleMediaPause);
       el.removeEventListener('did-fail-load', handleFailLoad);
       el.removeEventListener('ipc-message', handleIpcMessage);
     };
-  }, [tabId, onStateChange, onSwipeGesture]);
+  }, [tabId, onStateChange, onSwipeGesture, onFindResult, onHoverLink]);
 
   const partition = ephemeral ? 'omara-ephemeral' : 'persist:omara';
   const isDnsError =

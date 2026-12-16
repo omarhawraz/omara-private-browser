@@ -207,6 +207,8 @@ export interface BrowserTab {
   isMuted?: boolean;
   lastActiveAt?: number;
   sleeping?: boolean;
+  favicon?: string;
+  zoomFactor?: number;
 }
 
 export interface ShieldConfig {

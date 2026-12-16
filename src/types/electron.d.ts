@@ -107,6 +107,7 @@ export interface OmaraDesktopBridge {
   onOpenUrlInNewTab: (callback: (url: string) => void) => () => void;
   onDownloadEvent: (callback: (event: DesktopDownloadEvent) => void) => () => void;
   onNavigateGesture: (callback: (direction: 'back' | 'forward') => void) => () => void;
+  onShortcut: (callback: (shortcut: string) => void) => () => void;
 }
 
 export interface ElectronWebViewElement extends HTMLElement {
@@ -127,6 +128,11 @@ export interface ElectronWebViewElement extends HTMLElement {
   setZoomFactor: (factor: number) => void;
   setAudioMuted: (muted: boolean) => void;
   isAudioMuted: () => boolean;
+  findInPage: (
+    text: string,
+    options?: { forward?: boolean; findNext?: boolean; matchCase?: boolean }
+  ) => number;
+  stopFindInPage: (action: 'clearSelection' | 'keepSelection' | 'activateSelection') => void;
   executeJavaScript: <T = unknown>(code: string, userGesture?: boolean) => Promise<T>;
 }
 
