@@ -295,6 +295,30 @@ button:not(:disabled):active,
   will-change: transform, opacity;
 }
 
+@keyframes omara-burn-badge-lifecycle {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.9);
+  }
+  18% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  78% {
+    opacity: 1;
+    transform: translate3d(0, -2px, 0) scale(1);
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(0, -16px, 0) scale(0.95);
+  }
+}
+
+.omara-burn-badge {
+  animation: omara-burn-badge-lifecycle 1250ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  will-change: transform, opacity;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .omara-tab-enter,
   .omara-tab-enter-vertical,
@@ -307,6 +331,7 @@ button:not(:disabled):active,
   .omara-drawer-enter-right,
   .omara-modal-enter,
   .omara-toast-enter,
+  .omara-burn-badge,
   .omara-tap-ripple {
     animation: none !important;
     transition: none !important;

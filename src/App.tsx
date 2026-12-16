@@ -132,6 +132,10 @@ import SearchSuggestionsDropdown, {
   type SuggestionRow,
   useSearchSuggestions,
 } from './components/SearchSuggestionsDropdown';
+import BurnOverlay, {
+  BURN_ANIMATION_STYLES,
+  type BurnAnimationStyle,
+} from './components/BurnOverlay';
 import { buildThemeCssVars, resolveBrowserTheme } from './utils/browserTheme';
 import { parseBookmarksHtml } from './utils/bookmarkImport';
 import type { DesktopUpdateCheckResult } from './types/electron';
@@ -2128,8 +2132,37 @@ export default function App() {
     }
   };
 
-  const handleClearSession = () => {
+  const [burnAnimStyle, setBurnAnimStyle] = useState<BurnAnimationStyle>(() => {
+    try {
+      const saved = localStorage.getItem('omara_burn_anim_style_v1');
+      if (saved === 'flame' || saved === 'vortex' || saved === 'ash') return saved;
+    } catch {
+      // ignore
+    }
+    return 'flame';
+  });
+  const [activeBurn, setActiveBurn] = useState<{
+    tabCount: number;
+    style: BurnAnimationStyle;
+  } | null>(null);
+
+  const handleSelectBurnStyle = useCallback((next: BurnAnimationStyle) => {
+    setBurnAnimStyle(next);
+    try {
+      localStorage.setItem('omara_burn_anim_style_v1', next);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const performClearSessionData = useCallback(() => {
     clearAllBrowserStorage();
+    // Preserve the user's chosen burn animation preference across burns
+    try {
+      localStorage.setItem('omara_burn_anim_style_v1', burnAnimStyle);
+    } catch {
+      // ignore
+    }
     if (isDesktopApp) {
       void window.omaraDesktop?.burnSession();
     }
@@ -2148,6 +2181,7 @@ export default function App() {
     setSplitPane(null);
     setShowNotesDrawer(false);
     setShowMobileTabs(false);
+    setShowAiPanel(false);
     setStickyNotes(STARTER_NOTES);
     setLayout(DEFAULT_LAYOUT_CONFIG);
     vaultKeyRef.current = null;
@@ -2168,7 +2202,14 @@ export default function App() {
     setPausedExtensionHosts([]);
     setDownloads([]);
     void clearAllDownloadBytes();
-    showToast('All tabs, cookies, history, downloads, and local browser caches cleared.');
+  }, [burnAnimStyle, isDesktopApp]);
+
+  const handleClearSession = () => {
+    if (activeBurn) return;
+    setOpenPopover(null);
+    setShowMobileTabs(false);
+    setShowCommandPalette(false);
+    setActiveBurn({ tabCount: tabs.length, style: burnAnimStyle });
   };
 
   const handleDeleteHistoryEntry = useCallback((id: string) => {
@@ -3583,9 +3624,9 @@ export default function App() {
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-label="Burn browsing data"
-            className={`hidden md:block absolute right-0 ${
+            className={`omara-popover-enter hidden md:block absolute right-0 ${
               isBottomToolbar ? 'bottom-full mb-2' : 'top-full mt-2'
-            } z-50 w-72 max-w-[calc(100vw-16px)] bg-white dark:bg-[#2b2b2b] border border-neutral-200 dark:border-[#3d3d3d] rounded-xl shadow-xl p-4`}
+            } z-50 w-76 max-w-[calc(100vw-16px)] bg-white dark:bg-[#2b2b2b] border border-neutral-200 dark:border-[#3d3d3d] rounded-xl shadow-xl p-4`}
           >
             <div className="flex items-start gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-[#de5833]/12 text-[#de5833] flex items-center justify-center shrink-0">
@@ -3600,6 +3641,33 @@ export default function App() {
                 </p>
               </div>
             </div>
+
+            <div className="mt-3 pt-2.5 border-t border-neutral-200/80 dark:border-neutral-700/70">
+              <div className="text-[10.5px] font-medium text-neutral-500 dark:text-neutral-400 mb-1.5">
+                Burn animation
+              </div>
+              <div className="grid grid-cols-3 gap-1">
+                {BURN_ANIMATION_STYLES.map((opt) => {
+                  const selected = burnAnimStyle === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleSelectBurnStyle(opt.id)}
+                      title={opt.desc}
+                      className={`px-2 py-1.5 rounded-lg text-[10.5px] font-medium transition-colors cursor-pointer ${
+                        selected
+                          ? 'bg-[#de5833]/14 text-[#de5833] dark:text-[#ff815e] ring-1 ring-[#de5833]/40'
+                          : 'bg-neutral-100 dark:bg-neutral-800/80 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200/70 dark:hover:bg-neutral-700/80'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="mt-3.5 flex items-center justify-end gap-2">
               <button
                 type="button"
@@ -3611,7 +3679,7 @@ export default function App() {
               <button
                 type="button"
                 onClick={handleClearSession}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#de5833] hover:bg-[#c84c29] text-white transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#de5833] hover:bg-[#c84c29] text-white transition-colors cursor-pointer shadow-xs"
               >
                 <Flame className="w-3.5 h-3.5" />
                 <span>Burn</span>
@@ -4897,6 +4965,18 @@ export default function App() {
             </button>
           </div>
         </div>
+      )}
+
+      {activeBurn && (
+        <BurnOverlay
+          style={activeBurn.style}
+          tabCount={activeBurn.tabCount}
+          onPeakWipe={performClearSessionData}
+          onComplete={() => {
+            setActiveBurn(null);
+            showToast('Burned! All tabs, cookies, history, and caches cleared.');
+          }}
+        />
       )}
     </div>
   );
