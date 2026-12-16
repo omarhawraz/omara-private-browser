@@ -349,9 +349,11 @@ export function VpnPopover({
             }
             className="text-[11px] bg-[#f7f7f7] dark:bg-neutral-800 border border-neutral-200 dark:border-neutral-700 rounded px-2 py-1 text-neutral-800 dark:text-neutral-200"
           >
-            <option value="Mullvad DNS (Ad-Block)">Mullvad DNS (Ad-Block)</option>
-            <option value="Quad9 (No-Log)">Quad9 (No-Log)</option>
+            <option value="Automatic (Cloudflare + System DNS)">Automatic (Recommended)</option>
+            <option value="System DNS (Fastest)">System DNS (Fastest)</option>
             <option value="Cloudflare 1.1.1.1">Cloudflare 1.1.1.1</option>
+            <option value="Quad9 (No-Log)">Quad9 (No-Log)</option>
+            <option value="Mullvad DNS (Ad-Block)">Mullvad DNS (Ad-Block)</option>
           </select>
         </div>
 

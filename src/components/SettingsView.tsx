@@ -1189,9 +1189,13 @@ export default function SettingsView({
                       }
                       className="w-full px-3 py-2 bg-[#f7f7f7] dark:bg-[#1e1e1e] border border-neutral-200 dark:border-neutral-800 rounded-lg text-neutral-900 dark:text-neutral-100"
                     >
-                      <option value="Mullvad DNS (Ad-Block)">Mullvad DNS (Ad-Block)</option>
-                      <option value="Quad9 (No-Log)">Quad9 (No-Log)</option>
+                      <option value="Automatic (Cloudflare + System DNS)">
+                        Automatic (Cloudflare + System Fallback)
+                      </option>
+                      <option value="System DNS (Fastest)">System DNS (Fastest)</option>
                       <option value="Cloudflare 1.1.1.1">Cloudflare 1.1.1.1</option>
+                      <option value="Quad9 (No-Log)">Quad9 (No-Log)</option>
+                      <option value="Mullvad DNS (Ad-Block)">Mullvad DNS (Ad-Block)</option>
                     </select>
                   </div>
                 </div>

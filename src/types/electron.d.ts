@@ -90,6 +90,8 @@ export interface OmaraDesktopBridge {
     texts: string[],
     targetCode: string
   ) => Promise<{ translations: string[]; detectedLang: string }>;
+  getMemoryStats: () => Promise<{ totalMb: number; processCount: number; rendererCount: number }>;
+  trimMemory: () => Promise<{ beforeMb: number; afterMb: number }>;
   checkForUpdates: () => Promise<DesktopUpdateCheckResult>;
   openExternal: (url: string) => Promise<void>;
   showItemInFolder: (filePath: string) => Promise<void>;

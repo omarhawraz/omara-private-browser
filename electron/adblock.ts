@@ -162,18 +162,26 @@ export const TRACKING_QUERY_PARAMS = new Set([
   'si',
 ]);
 
-// Essential auth & video media hosts allowed to receive cookies for logins/streaming
+// Essential auth, encyclopedia, & media CDNs allowed to receive cookies/assets cleanly
 const ESSENTIAL_AUTH_AND_MEDIA_ROOTS = new Set([
   'google.com',
   'gstatic.com',
   'googleapis.com',
+  'googleusercontent.com',
+  'ggpht.com',
   'youtube.com',
+  'youtu.be',
   'googlevideo.com',
   'ytimg.com',
+  'wikipedia.org',
+  'wikimedia.org',
+  'wiktionary.org',
   'microsoftonline.com',
   'live.com',
   'apple.com',
   'github.com',
+  'githubusercontent.com',
+  'githubassets.com',
   'cloudflare.com',
   'challenges.cloudflare.com',
   'hcaptcha.com',
@@ -184,6 +192,15 @@ const ESSENTIAL_AUTH_AND_MEDIA_ROOTS = new Set([
   'chatgpt.com',
   'anthropic.com',
   'claude.ai',
+  'redd.it',
+  'redditstatic.com',
+  'redditmedia.com',
+  'twimg.com',
+  'fbcdn.net',
+  'cdninstagram.com',
+  'cloudfront.net',
+  'fastly.net',
+  'akamaihd.net',
 ]);
 
 export function getRegistrableDomain(hostname: string): string {
@@ -214,14 +231,22 @@ export function isThirdPartyRequest(requestUrl: string, pageUrl: string): boolea
 
 export function resolveDoHServers(dnsProvider?: string): string[] {
   const lower = (dnsProvider || '').toLowerCase();
+  if (lower.includes('system') || lower.includes('off') || lower.includes('default')) {
+    return [];
+  }
   if (lower.includes('quad9')) {
-    return ['https://dns.quad9.net/dns-query'];
+    return ['https://dns.quad9.net/dns-query', 'https://cloudflare-dns.com/dns-query'];
   }
   if (lower.includes('cloudflare') || lower.includes('1.1.1.1')) {
-    return ['https://cloudflare-dns.com/dns-query'];
+    return ['https://cloudflare-dns.com/dns-query', 'https://dns.quad9.net/dns-query'];
   }
-  // Default: Mullvad Ad-Blocking DoH (kills ads & trackers at the DNS layer too)
-  return ['https://adblock.dns.mullvad.net/dns-query'];
+  if (lower.includes('mullvad')) {
+    return [
+      'https://adblock.dns.mullvad.net/dns-query',
+      'https://cloudflare-dns.com/dns-query',
+    ];
+  }
+  return ['https://cloudflare-dns.com/dns-query', 'https://dns.quad9.net/dns-query'];
 }
 
 function hostMatchesList(hostname: string, domains: string[]): string | null {

@@ -193,6 +193,222 @@ async function fetchWikipediaSummary(query: string): Promise<OmaraInstantAnswer 
   }
 }
 
+const OFFICIAL_SITE_DIRECTORY: Record<
+  string,
+  { title: string; url: string; displayUrl: string; snippet: string }
+> = {
+  youtube: {
+    title: 'YouTube — Watch Videos, Music & Live Streams',
+    url: 'https://www.youtube.com/',
+    displayUrl: 'youtube.com',
+    snippet: 'Open YouTube directly with Omara ad & tracker blocking enabled.',
+  },
+  wikipedia: {
+    title: 'Wikipedia — The Free Encyclopedia',
+    url: 'https://www.wikipedia.org/',
+    displayUrl: 'wikipedia.org',
+    snippet: 'Browse Wikipedia freely with zero trackers or ads.',
+  },
+  google: {
+    title: 'Google',
+    url: 'https://www.google.com/',
+    displayUrl: 'google.com',
+    snippet: 'Search the web on Google.',
+  },
+  gmail: {
+    title: 'Gmail — Email by Google',
+    url: 'https://mail.google.com/',
+    displayUrl: 'mail.google.com',
+    snippet: 'Sign in and read your Gmail inbox.',
+  },
+  github: {
+    title: 'GitHub — Code Hosting & Collaboration',
+    url: 'https://github.com/',
+    displayUrl: 'github.com',
+    snippet: 'Explore repositories, issues, and open-source software on GitHub.',
+  },
+  reddit: {
+    title: 'Reddit — Dive into anything',
+    url: 'https://www.reddit.com/',
+    displayUrl: 'reddit.com',
+    snippet: 'Browse communities, discussions, and news on Reddit.',
+  },
+  netflix: {
+    title: 'Netflix — Watch TV Shows & Movies',
+    url: 'https://www.netflix.com/',
+    displayUrl: 'netflix.com',
+    snippet: 'Stream movies, series, and documentaries on Netflix.',
+  },
+  spotify: {
+    title: 'Spotify — Web Player: Music for everyone',
+    url: 'https://open.spotify.com/',
+    displayUrl: 'open.spotify.com',
+    snippet: 'Listen to music and podcasts in the Spotify Web Player.',
+  },
+  twitch: {
+    title: 'Twitch — Live Streaming',
+    url: 'https://www.twitch.tv/',
+    displayUrl: 'twitch.tv',
+    snippet: 'Watch live gaming, music, and creator streams on Twitch.',
+  },
+  amazon: {
+    title: 'Amazon',
+    url: 'https://www.amazon.com/',
+    displayUrl: 'amazon.com',
+    snippet: 'Shop online at Amazon.',
+  },
+  instagram: {
+    title: 'Instagram',
+    url: 'https://www.instagram.com/',
+    displayUrl: 'instagram.com',
+    snippet: 'Open Instagram in Omara Private Browser.',
+  },
+  whatsapp: {
+    title: 'WhatsApp Web',
+    url: 'https://web.whatsapp.com/',
+    displayUrl: 'web.whatsapp.com',
+    snippet: 'Send and receive WhatsApp messages directly in your browser.',
+  },
+  discord: {
+    title: 'Discord — Talk, Chat & Hang Out',
+    url: 'https://discord.com/app',
+    displayUrl: 'discord.com/app',
+    snippet: 'Open Discord in your browser.',
+  },
+  chatgpt: {
+    title: 'ChatGPT',
+    url: 'https://chatgpt.com/',
+    displayUrl: 'chatgpt.com',
+    snippet: 'Chat with ChatGPT directly in a tab.',
+  },
+  claude: {
+    title: 'Claude AI',
+    url: 'https://claude.ai/',
+    displayUrl: 'claude.ai',
+    snippet: 'Chat with Claude AI directly in a tab.',
+  },
+  maps: {
+    title: 'Google Maps',
+    url: 'https://maps.google.com/',
+    displayUrl: 'maps.google.com',
+    snippet: 'Explore maps, directions, and local places.',
+  },
+  twitter: {
+    title: 'X (formerly Twitter)',
+    url: 'https://x.com/',
+    displayUrl: 'x.com',
+    snippet: 'Open X in Omara Private Browser.',
+  },
+  x: {
+    title: 'X (formerly Twitter)',
+    url: 'https://x.com/',
+    displayUrl: 'x.com',
+    snippet: 'Open X in Omara Private Browser.',
+  },
+};
+
+async function fetchDuckDuckGoLiteResults(
+  query: string,
+  familySafe: boolean
+): Promise<OmaraSearchResultItem[]> {
+  const url = `https://lite.duckduckgo.com/lite/?q=${encodeURIComponent(query)}${
+    familySafe ? '&kp=1' : ''
+  }`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 7000);
+  try {
+    const resp = await globalThis.fetch(url, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+        Accept: 'text/html',
+        DNT: '1',
+      },
+    });
+    if (!resp.ok) return [];
+    const html = await resp.text();
+    const $ = cheerio.load(html);
+    const items: OmaraSearchResultItem[] = [];
+    const seen = new Set<string>();
+
+    $('a.result-link').each((_, el) => {
+      const linkEl = $(el);
+      const cleanUrl = unwrapRedirectUrl(linkEl.attr('href') || '');
+      const title = linkEl.text().replace(/\s+/g, ' ').trim();
+      if (!cleanUrl || !title || seen.has(cleanUrl)) return;
+      if (familySafe && isFamilySafeBlocked(`${cleanUrl} ${title}`)) return;
+      seen.add(cleanUrl);
+      const snippet = linkEl
+        .closest('tr')
+        .next('tr')
+        .find('.result-snippet')
+        .text()
+        .replace(/\s+/g, ' ')
+        .trim();
+      let displayUrl = cleanUrl;
+      try {
+        const u = new URL(cleanUrl);
+        displayUrl = `${u.hostname.replace(/^www\./, '')}${u.pathname === '/' ? '' : u.pathname}`;
+      } catch {
+        // keep cleanUrl
+      }
+      items.push({
+        title,
+        url: cleanUrl,
+        displayUrl: displayUrl.slice(0, 72),
+        snippet,
+        source: 'Omara Web Index',
+      });
+    });
+
+    return items.slice(0, 15);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchWikipediaMultiResults(query: string): Promise<OmaraSearchResultItem[]> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 4500);
+  try {
+    const resp = await globalThis.fetch(
+      `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(
+        query
+      )}&limit=6&namespace=0&format=json`,
+      {
+        signal: controller.signal,
+        headers: { 'User-Agent': 'OmaraPrivateBrowser/1.3 (privacy-meta-search)' },
+      }
+    );
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as [string, string[], string[], string[]];
+    const titles = data?.[1] || [];
+    const snippets = data?.[2] || [];
+    const urls = data?.[3] || [];
+    const out: OmaraSearchResultItem[] = [];
+    for (let i = 0; i < titles.length; i++) {
+      const url = urls[i];
+      if (!url) continue;
+      out.push({
+        title: `${titles[i]} — Wikipedia`,
+        url,
+        displayUrl: url.replace(/^https?:\/\//, '').slice(0, 72),
+        snippet: snippets[i] || `Read the Wikipedia article about ${titles[i]}.`,
+        source: 'Wikipedia',
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function runOmaraPrivateSearch(
   rawQuery: string,
   familySafe = false
@@ -216,9 +432,25 @@ export async function runOmaraPrivateSearch(
     fetchWikipediaSummary(query),
   ]);
 
-  const results = [...ddg.results];
+  let results = [...ddg.results];
 
-  // Ensure Wikipedia article is also available as a clean result if DuckDuckGo returned few items
+  // Fallback #1: DuckDuckGo Lite if primary HTML index was rate-limited or empty
+  if (results.length === 0) {
+    const liteResults = await fetchDuckDuckGoLiteResults(query, familySafe);
+    results = [...liteResults];
+  }
+
+  // Fallback #2: Wikipedia multi-result search if still sparse
+  if (results.length < 3) {
+    const wikiMulti = await fetchWikipediaMultiResults(query);
+    for (const item of wikiMulti) {
+      if (!results.some((r) => r.url === item.url)) {
+        results.push(item);
+      }
+    }
+  }
+
+  // Ensure Wikipedia summary article is present
   if (wiki && !results.some((r) => r.url === wiki.url)) {
     results.unshift({
       title: `${wiki.title} — Wikipedia`,
@@ -226,6 +458,16 @@ export async function runOmaraPrivateSearch(
       displayUrl: `en.wikipedia.org/wiki/${wiki.title.replace(/\s+/g, '_')}`,
       snippet: wiki.extract.slice(0, 220),
       source: 'Wikipedia',
+    });
+  }
+
+  // Put Official Site result right at #1 for direct brand searches like "youtube" or "wikipedia"
+  const normalizedKey = query.toLowerCase().replace(/^www\.|\.com$|\.org$/g, '').trim();
+  const official = OFFICIAL_SITE_DIRECTORY[normalizedKey];
+  if (official && !results.some((r) => r.url.replace(/\/$/, '') === official.url.replace(/\/$/, ''))) {
+    results.unshift({
+      ...official,
+      source: 'Official Site',
     });
   }
 

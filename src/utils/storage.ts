@@ -509,7 +509,7 @@ export const DEFAULT_VPN_CONFIG: VpnConfig = {
   selectedNodeId: 'ch-zrh',
   protocol: 'WireGuard',
   killSwitch: true,
-  dnsProvider: 'Mullvad DNS (Ad-Block)',
+  dnsProvider: 'Automatic (Cloudflare + System DNS)',
   webrtcGuard: true,
   splitTunnelBypass: [],
   customProxyUrl: '',

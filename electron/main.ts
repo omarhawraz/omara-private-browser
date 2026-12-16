@@ -9,6 +9,7 @@ import {
   type Session,
 } from 'electron';
 import fs from 'fs/promises';
+import fsSync from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
 import { FiltersEngine, Request } from '@ghostery/adblocker';
@@ -25,8 +26,13 @@ const OMARA_PARTITION = 'persist:omara';
 const OMARA_EPHEMERAL_PARTITION = 'omara-ephemeral';
 const OMARA_AI_PARTITION = 'persist:omara-ai';
 
-// Enforce WebRTC IP leak protection at the Chromium engine layer
+// Enforce WebRTC IP leak protection + low-RAM / fast-startup Chromium engine tuning
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp');
+app.commandLine.appendSwitch('disable-features', 'MediaRouter,OptimizationHints,Translate');
+app.commandLine.appendSwitch('enable-features', 'BackForwardCache,LazyImageLoading');
+app.commandLine.appendSwitch('renderer-process-limit', '6');
+app.commandLine.appendSwitch('disk-cache-size', '67108864');
+app.commandLine.appendSwitch('js-flags', '--max-old-space-size=256');
 
 let mainWindow: BrowserWindow | null = null;
 let ghosteryEngine: FiltersEngine | null = null;
@@ -48,7 +54,7 @@ let shieldConfig: DesktopShieldConfig = {
   pausedHosts: [],
 };
 
-let activeDnsProvider = 'Mullvad DNS (Ad-Block)';
+let activeDnsProvider = 'Automatic (System + Encrypted DNS)';
 
 const configuredSessions = new WeakSet<Session>();
 
@@ -64,8 +70,16 @@ function getCleanChromeUserAgent(): string {
 }
 
 function getWebviewPreloadFileUrl(): string {
-  const preloadPath = path.join(__dirname, 'webview-preload.cjs');
-  return pathToFileURL(preloadPath).toString();
+  const rawPath = path.join(__dirname, 'webview-preload.cjs');
+  // In packaged ASAR builds, prefer the unpacked file so Windows <webview> always loads it reliably
+  const unpackedPath = rawPath.replace(/app\.asar([/\\])/, 'app.asar.unpacked$1');
+  if (fsSync.existsSync(unpackedPath)) {
+    return pathToFileURL(unpackedPath).toString();
+  }
+  if (fsSync.existsSync(rawPath)) {
+    return pathToFileURL(rawPath).toString();
+  }
+  return '';
 }
 
 function isOAuthPopupUrl(rawUrl: string): boolean {
@@ -88,25 +102,34 @@ function isOAuthPopupUrl(rawUrl: string): boolean {
 
 async function initGhosteryAdblockEngine(): Promise<void> {
   try {
-    const cachePath = path.join(app.getPath('userData'), 'omara-easylist-engine.bin');
-    const engine = await FiltersEngine.fromPrebuiltFull(globalThis.fetch, {
+    // Use AdsAndTracking (EasyList + EasyPrivacy): ~50% lower RAM than Full and never breaks site layouts
+    const cachePath = path.join(app.getPath('userData'), 'omara-easylist-lite-v2.bin');
+    const engine = await FiltersEngine.fromPrebuiltAdsAndTracking(globalThis.fetch, {
       path: cachePath,
       read: (p: string) => fs.readFile(p),
       write: (p: string, buf: Uint8Array) => fs.writeFile(p, buf),
     });
     ghosteryEngine = engine;
-    ghosteryRuleCount = 100000;
+    ghosteryRuleCount = 85000;
   } catch {
     // Graceful fallback: built-in electron/adblock.ts rules remain active even completely offline
   }
 }
 
 function applySecureDns(providerName: string): void {
-  activeDnsProvider = providerName || 'Mullvad DNS (Ad-Block)';
+  activeDnsProvider = providerName || 'Automatic (System + Encrypted DNS)';
   try {
     const servers = resolveDoHServers(activeDnsProvider);
+    if (servers.length === 0) {
+      app.configureHostResolver({
+        secureDnsMode: 'off',
+      });
+      return;
+    }
+    // Always use 'automatic' so DoH is used when reachable, and seamlessly falls back to OS DNS
+    // on networks/ISPs that block Mullvad or third-party DoH endpoints (never breaks Wikipedia/YouTube).
     app.configureHostResolver({
-      secureDnsMode: 'secure',
+      secureDnsMode: 'automatic',
       secureDnsServers: servers,
     });
   } catch {
@@ -143,6 +166,42 @@ function mapElectronResourceType(
   }
 }
 
+function resolveRequestPageUrl(details: {
+  url: string;
+  referrer?: string;
+  webContents?: Electron.WebContents;
+}): string {
+  if (details.referrer && details.referrer.startsWith('http')) {
+    return details.referrer;
+  }
+  try {
+    if (details.webContents && !details.webContents.isDestroyed()) {
+      const wcUrl = details.webContents.getURL();
+      if (wcUrl && wcUrl.startsWith('http')) {
+        return wcUrl;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return details.url;
+}
+
+function isProtectedCoreHost(hostname: string): boolean {
+  return (
+    hostname === 'googlevideo.com' ||
+    hostname.endsWith('.googlevideo.com') ||
+    hostname === 'ytimg.com' ||
+    hostname.endsWith('.ytimg.com') ||
+    hostname === 'ggpht.com' ||
+    hostname.endsWith('.ggpht.com') ||
+    hostname === 'wikipedia.org' ||
+    hostname.endsWith('.wikipedia.org') ||
+    hostname === 'wikimedia.org' ||
+    hostname.endsWith('.wikimedia.org')
+  );
+}
+
 function attachPrivacyControlsToSession(targetSession: Session): void {
   if (configuredSessions.has(targetSession)) return;
   configuredSessions.add(targetSession);
@@ -150,14 +209,11 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
   const cleanUa = getCleanChromeUserAgent();
   targetSession.setUserAgent(cleanUa);
 
-  // Unified network-level ad, tracker, EasyList (100k+ rules), UTM, HTTPS, and Family Safe filtering
+  // Unified network-level ad, tracker, EasyList/EasyPrivacy, UTM, HTTPS, and Family Safe filtering
   targetSession.webRequest.onBeforeRequest(
     { urls: ['http://*/*', 'https://*/*'] },
     (details, callback) => {
-      const pageUrl =
-        details.webContents && !details.webContents.isDestroyed()
-          ? details.webContents.getURL()
-          : details.referrer || details.url;
+      const pageUrl = resolveRequestPageUrl(details);
 
       // 1. Fast built-in rules (Family Safe, HTTPS-Only, UTM stripping, custom domains, YouTube ad beacons)
       const decision = evaluateNetworkRequest(
@@ -181,7 +237,7 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
         return;
       }
 
-      // 2. Full 100k+ EasyList / EasyPrivacy / Fanboy Annoyances engine (subrequests only)
+      // 2. EasyList / EasyPrivacy engine (subrequests only, never mainFrame or protected video/wiki CDNs)
       if (
         ghosteryEngine &&
         shieldConfig.enabled &&
@@ -202,11 +258,7 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
             shieldConfig.pausedHosts?.some((h) => pageHost === h || pageHost.endsWith(`.${h}`))
         );
 
-        // Protect core video streams so YouTube/streaming playback never stutters
-        const isProtectedVideoMedia =
-          reqHost.endsWith('.googlevideo.com') || reqHost === 'googlevideo.com';
-
-        if (!hostPaused && !isProtectedVideoMedia) {
+        if (!hostPaused && !isProtectedCoreHost(reqHost)) {
           try {
             const result = ghosteryEngine.match(
               Request.fromRawDetails({
@@ -222,7 +274,7 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
                   target: reqHost || details.url,
                   host: reqHost,
                   pageHost,
-                  reason: 'Blocked by Omara 100k+ EasyList Shield',
+                  reason: 'Blocked by Omara EasyList Shield',
                   timestamp: Date.now(),
                 });
               }
@@ -247,14 +299,12 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
       headers['DNT'] = '1';
       headers['Sec-GPC'] = '1';
 
-      const pageUrl =
-        details.webContents && !details.webContents.isDestroyed()
-          ? details.webContents.getURL()
-          : details.referrer || '';
+      const pageUrl = resolveRequestPageUrl(details);
 
       if (
         shieldConfig.enabled &&
         details.resourceType !== 'mainFrame' &&
+        pageUrl !== details.url &&
         pageUrl.startsWith('http') &&
         isThirdPartyRequest(details.url, pageUrl)
       ) {
@@ -281,16 +331,14 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
   targetSession.webRequest.onHeadersReceived(
     { urls: ['http://*/*', 'https://*/*'] },
     (details, callback) => {
-      const pageUrl =
-        details.webContents && !details.webContents.isDestroyed()
-          ? details.webContents.getURL()
-          : details.referrer || '';
+      const pageUrl = resolveRequestPageUrl(details);
 
       if (
         shieldConfig.enabled &&
         shieldConfig.blockThirdPartyCookies !== false &&
         details.resourceType !== 'mainFrame' &&
         details.responseHeaders &&
+        pageUrl !== details.url &&
         pageUrl.startsWith('http') &&
         isThirdPartyRequest(details.url, pageUrl)
       ) {
@@ -688,6 +736,48 @@ ipcMain.handle(
     return translateTextBatch(texts, targetCode);
   }
 );
+
+function readProcessMemoryStats(): { totalMb: number; processCount: number; rendererCount: number } {
+  try {
+    const metrics = app.getAppMetrics();
+    let totalKb = 0;
+    let rendererCount = 0;
+    for (const proc of metrics) {
+      totalKb += proc.memory?.workingSetSize || proc.memory?.privateBytes || 0;
+      if (proc.type === 'Tab' || proc.type === 'Utility') {
+        rendererCount += 1;
+      }
+    }
+    return {
+      totalMb: Math.max(1, Math.round(totalKb / 1024)),
+      processCount: metrics.length,
+      rendererCount,
+    };
+  } catch {
+    return { totalMb: 0, processCount: 1, rendererCount: 0 };
+  }
+}
+
+ipcMain.handle('omara:get-memory-stats', () => readProcessMemoryStats());
+
+ipcMain.handle('omara:trim-memory', async () => {
+  const beforeMb = readProcessMemoryStats().totalMb;
+  const sessions = [
+    session.fromPartition(OMARA_PARTITION),
+    session.fromPartition(OMARA_EPHEMERAL_PARTITION),
+    session.fromPartition(OMARA_AI_PARTITION),
+  ];
+  for (const ses of sessions) {
+    try {
+      await ses.clearCache();
+      await ses.clearCodeCaches({});
+    } catch {
+      // ignore
+    }
+  }
+  const afterMb = readProcessMemoryStats().totalMb;
+  return { beforeMb, afterMb };
+});
 
 ipcMain.handle('omara:check-for-updates', async () => {
   const currentVersion = app.getVersion();

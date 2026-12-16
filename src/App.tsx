@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -36,6 +36,7 @@ import {
   Volume2,
   VolumeX,
   X,
+  Zap,
 } from 'lucide-react';
 import {
   BookmarkItem,
@@ -106,12 +107,12 @@ import NewTabView from './components/NewTabView';
 import WebPageView from './components/WebPageView';
 import NativeWebView, { type NativeWebViewController } from './components/NativeWebView';
 import SearchResultsView from './components/SearchResultsView';
-import SheetCraftView from './components/SheetCraftView';
-import DocStudioView from './components/DocStudioView';
-import VaultDeskView from './components/VaultDeskView';
+const SheetCraftView = lazy(() => import('./components/SheetCraftView'));
+const DocStudioView = lazy(() => import('./components/DocStudioView'));
+const VaultDeskView = lazy(() => import('./components/VaultDeskView'));
 import StickyNotesDrawer from './components/StickyNotesDrawer';
-import SettingsView from './components/SettingsView';
-import PasswordVaultView from './components/PasswordVaultView';
+const SettingsView = lazy(() => import('./components/SettingsView'));
+const PasswordVaultView = lazy(() => import('./components/PasswordVaultView'));
 import PasswordPopover from './components/PasswordPopover';
 import HistoryView, { HistoryPopover } from './components/HistoryView';
 import DownloadsView, { DownloadPopover } from './components/DownloadsView';
@@ -1614,20 +1615,111 @@ export default function App() {
     ]
   );
 
+  const [memoryStats, setMemoryStats] = useState<{
+    totalMb: number;
+    processCount: number;
+    rendererCount: number;
+  } | null>(null);
+
   const switchToTab = useCallback(
     (targetId: string) => {
       if (targetId === activeTabId) return;
       const fromIdx = tabs.findIndex((t) => t.id === activeTabId);
       const toIdx = tabs.findIndex((t) => t.id === targetId);
       setTabTransition(toIdx > fromIdx ? 'forward' : 'backward');
+      const now = Date.now();
+      setTabs((prev) =>
+        prev.map((t) => {
+          if (t.id === activeTabId) return { ...t, lastActiveAt: now };
+          if (t.id === targetId) return { ...t, sleeping: false, lastActiveAt: now };
+          return t;
+        })
+      );
       setActiveTabId(targetId);
     },
     [activeTabId, tabs]
   );
 
+  // Automatic Smart Tab Sleeping: hibernates idle background web tabs after 5 min to save RAM
+  useEffect(() => {
+    if (!isDesktopApp) return;
+    const SLEEP_AFTER_MS = 5 * 60 * 1000;
+    const timer = window.setInterval(() => {
+      const now = Date.now();
+      setTabs((prev) => {
+        let changed = false;
+        const next = prev.map((t) => {
+          if (
+            t.kind === 'web' &&
+            t.id !== activeTabId &&
+            !t.pinned &&
+            !t.isAudible &&
+            !t.sleeping &&
+            now - (t.lastActiveAt ?? now) >= SLEEP_AFTER_MS
+          ) {
+            changed = true;
+            return { ...t, sleeping: true };
+          }
+          return t;
+        });
+        return changed ? next : prev;
+      });
+    }, 30_000);
+    return () => window.clearInterval(timer);
+  }, [isDesktopApp, activeTabId]);
+
+  // Live desktop RAM usage monitor (polls every 12s)
+  useEffect(() => {
+    if (!isDesktopApp || !window.omaraDesktop?.getMemoryStats) return;
+    let alive = true;
+    const refresh = () => {
+      void window.omaraDesktop?.getMemoryStats?.().then((stats) => {
+        if (alive && stats) setMemoryStats(stats);
+      });
+    };
+    refresh();
+    const timer = window.setInterval(refresh, 12_000);
+    return () => {
+      alive = false;
+      window.clearInterval(timer);
+    };
+  }, [isDesktopApp]);
+
+  const handleFreeMemory = useCallback(async () => {
+    let sleptCount = 0;
+    setTabs((prev) =>
+      prev.map((t) => {
+        if (t.kind === 'web' && t.id !== activeTabId && !t.pinned && !t.isAudible && !t.sleeping) {
+          sleptCount += 1;
+          return { ...t, sleeping: true };
+        }
+        return t;
+      })
+    );
+    if (isDesktopApp && window.omaraDesktop?.trimMemory) {
+      const res = await window.omaraDesktop.trimMemory();
+      const refreshed = await window.omaraDesktop.getMemoryStats?.();
+      if (refreshed) setMemoryStats(refreshed);
+      const freed = Math.max(0, res.beforeMb - res.afterMb);
+      showToast(
+        sleptCount > 0
+          ? `Memory Saver: slept ${sleptCount} idle tab${sleptCount === 1 ? '' : 's'} & cleared caches (${refreshed?.totalMb ?? res.afterMb} MB)`
+          : freed > 0
+            ? `Memory Saver: freed ~${freed} MB of cache (${res.afterMb} MB active)`
+            : `Memory Saver: caches trimmed (${res.afterMb} MB active)`
+      );
+    } else {
+      showToast(
+        sleptCount > 0
+          ? `Memory Saver: slept ${sleptCount} background tab${sleptCount === 1 ? '' : 's'}.`
+          : 'Memory Saver: all tabs are already optimized.'
+      );
+    }
+  }, [activeTabId, isDesktopApp, showToast]);
+
   const openInNewTab = useCallback(
     (url: string) => {
-      const next = createTab(url, 'Home');
+      const next = { ...createTab(url, 'Home'), lastActiveAt: Date.now() };
       setTabTransition('new');
       setTabs((prev) => [...prev, next]);
       setActiveTabId(next.id);
@@ -2740,8 +2832,20 @@ export default function App() {
         </button>
       </div>
 
-      {/* Quiet right corner: Update available & Private Mode indicator */}
+      {/* Quiet right corner: Memory Saver, Update available & Private Mode indicator */}
       <div className="flex items-center gap-1.5 shrink-0 pb-1">
+        {isDesktopApp && memoryStats && (
+          <button
+            type="button"
+            onClick={() => void handleFreeMemory()}
+            title={`Memory Saver — ${memoryStats.totalMb} MB RAM used (${memoryStats.processCount} processes). Click to sleep idle tabs & free RAM.`}
+            className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-medium rounded-lg omara-chrome-btn cursor-pointer transition-colors"
+            style={{ color: 'var(--omara-frame-text)' }}
+          >
+            <Zap className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+            <span className="font-mono tabular-nums">{memoryStats.totalMb} MB</span>
+          </button>
+        )}
         {updateInfo?.hasUpdate && (
           <button
             type="button"
@@ -3762,11 +3866,17 @@ export default function App() {
             : 'omara-panel-slide-left'
           : '';
 
+  const lazyFallback = (
+    <div className="h-full w-full flex items-center justify-center text-xs text-stone-500 dark:text-stone-400">
+      Loading workspace…
+    </div>
+  );
+
   const activeViewportContent = (
-    <div className="relative flex-1 min-w-0 min-h-0 overflow-hidden">
+    <div className="relative flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
       {isDesktopApp &&
         tabs
-          .filter((tab) => tab.kind === 'web')
+          .filter((tab) => tab.kind === 'web' && !tab.sleeping)
           .map((tab) => (
             <NativeWebView
               key={`native-${tab.id}`}
@@ -3784,6 +3894,7 @@ export default function App() {
 
       {!(isDesktopApp && activeTab.kind === 'web') && (
       <div key={activeTab.id} className={`h-full w-full ${tabPanelAnimationClass}`}>
+      <Suspense fallback={lazyFallback}>
       {activeTab.kind === 'newtab' && (
         <NewTabView
           stats={stats}
@@ -4040,6 +4151,7 @@ export default function App() {
           onNotify={showToast}
         />
       )}
+      </Suspense>
       </div>
       )}
     </div>
@@ -4109,6 +4221,7 @@ export default function App() {
       </div>
 
       <div className="flex-1 min-h-0 overflow-hidden">
+        <Suspense fallback={lazyFallback}>
         {splitPane === 'docs' && (
           <DocStudioView
             file={splitWordDoc}
@@ -4196,6 +4309,7 @@ export default function App() {
             onBackToVault={() => setSplitPane('vault')}
           />
         )}
+        </Suspense>
       </div>
     </section>
   ) : null;

@@ -16,6 +16,8 @@ files:
   - "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples}"
 
 asar: true
+asarUnpack:
+  - dist-electron/webview-preload.cjs
 
 win:
   icon: build/icon.ico

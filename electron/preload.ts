@@ -76,6 +76,10 @@ const omaraDesktopApi = {
     targetCode: string
   ): Promise<{ translations: string[]; detectedLang: string }> =>
     ipcRenderer.invoke('omara:translate-texts', texts, targetCode),
+  getMemoryStats: (): Promise<{ totalMb: number; processCount: number; rendererCount: number }> =>
+    ipcRenderer.invoke('omara:get-memory-stats'),
+  trimMemory: (): Promise<{ beforeMb: number; afterMb: number }> =>
+    ipcRenderer.invoke('omara:trim-memory'),
   checkForUpdates: (): Promise<DesktopUpdateCheckResult> =>
     ipcRenderer.invoke('omara:check-for-updates'),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('omara:open-external', url),

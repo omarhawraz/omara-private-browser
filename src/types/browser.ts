@@ -205,6 +205,8 @@ export interface BrowserTab {
   pinned?: boolean;
   isAudible?: boolean;
   isMuted?: boolean;
+  lastActiveAt?: number;
+  sleeping?: boolean;
 }
 
 export interface ShieldConfig {
@@ -246,7 +248,12 @@ export interface VpnConfig {
   selectedNodeId: string;
   protocol: 'WireGuard' | 'OpenVPN';
   killSwitch: boolean;
-  dnsProvider: 'Quad9 (No-Log)' | 'Mullvad DNS (Ad-Block)' | 'Cloudflare 1.1.1.1';
+  dnsProvider:
+    | 'Automatic (Cloudflare + System DNS)'
+    | 'System DNS (Fastest)'
+    | 'Quad9 (No-Log)'
+    | 'Mullvad DNS (Ad-Block)'
+    | 'Cloudflare 1.1.1.1';
   webrtcGuard: boolean;
   splitTunnelBypass: string[];
   customProxyUrl?: string;

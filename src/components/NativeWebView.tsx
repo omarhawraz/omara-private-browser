@@ -375,14 +375,20 @@ export default function NativeWebView({
       el.removeEventListener('media-paused', handleMediaPause);
       el.removeEventListener('did-fail-load', handleFailLoad);
     };
-  }, [tabId, onStateChange, textScale, isMuted]);
+  }, [tabId, onStateChange]);
 
   const partition = ephemeral ? 'omara-ephemeral' : 'persist:omara';
+  const isDnsError =
+    loadError &&
+    (loadError.code === -105 ||
+      loadError.code === -137 ||
+      loadError.desc.toUpperCase().includes('NAME_NOT_RESOLVED') ||
+      loadError.desc.toUpperCase().includes('DNS'));
 
   return (
     <div
-      className={`relative h-full w-full bg-white dark:bg-[#191715] ${
-        active ? 'flex flex-col' : 'hidden'
+      className={`absolute inset-0 h-full w-full bg-white dark:bg-[#191715] ${
+        active ? 'flex flex-col z-10' : 'hidden'
       }`}
     >
       {React.createElement('webview', {
@@ -419,19 +425,37 @@ export default function NativeWebView({
             <p className="text-sm text-stone-600 dark:text-stone-300 leading-relaxed">
               {loadError.code === -20
                 ? 'Omara blocked this address based on your Family Safe or custom shield rules.'
-                : `Check your internet connection or the web address and try again. (${loadError.desc})`}
+                : `Check your internet connection or try reloading. (${loadError.desc})`}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setLoadError(null);
-                webviewRef.current?.reload();
-              }}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#3B2D23] hover:bg-[#4e3b2e] text-white px-4 py-2 text-sm font-medium cursor-pointer"
-            >
-              <RefreshCw className="h-4 w-4" />
-              Try again
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setLoadError(null);
+                  webviewRef.current?.reload();
+                }}
+                className="inline-flex items-center gap-2 rounded-xl bg-[#3B2D23] hover:bg-[#4e3b2e] text-white px-4 py-2 text-sm font-medium cursor-pointer"
+              >
+                <RefreshCw className="h-4 w-4" />
+                Try again
+              </button>
+              {isDnsError && window.omaraDesktop?.updateVpnConfig && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    await window.omaraDesktop?.updateVpnConfig({
+                      connected: false,
+                      dnsProvider: 'System DNS (Fastest)',
+                    });
+                    setLoadError(null);
+                    webviewRef.current?.reload();
+                  }}
+                  className="inline-flex items-center gap-2 rounded-xl border border-stone-300 dark:border-stone-700 px-3.5 py-2 text-xs font-semibold text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 cursor-pointer"
+                >
+                  Use System DNS & Retry
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
