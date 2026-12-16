@@ -53,6 +53,22 @@ const omaraDesktopApi = {
   updateVpnConfig: (config: DesktopVpnUpdate): Promise<{ ok: boolean; mode: string }> =>
     ipcRenderer.invoke('omara:update-vpn-config', config),
   burnSession: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('omara:burn-session'),
+  runPrivateSearch: (
+    query: string,
+    familySafe?: boolean
+  ): Promise<{
+    query: string;
+    results: { title: string; url: string; displayUrl: string; snippet: string; source: string }[];
+    adsRemoved: number;
+    instantAnswer?: {
+      title: string;
+      description?: string;
+      extract: string;
+      url: string;
+      thumbnail?: string;
+      source: string;
+    } | null;
+  }> => ipcRenderer.invoke('omara:private-search', query, Boolean(familySafe)),
   checkForUpdates: (): Promise<DesktopUpdateCheckResult> =>
     ipcRenderer.invoke('omara:check-for-updates'),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('omara:open-external', url),

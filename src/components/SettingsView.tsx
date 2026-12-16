@@ -17,6 +17,7 @@ import {
   Puzzle,
   RotateCcw,
   Rows2,
+  Search,
   Settings,
   ShieldCheck,
   StickyNote,
@@ -31,6 +32,7 @@ import {
   ExtensionMeta,
   FavoritesPosition,
   NewTabStyle,
+  SearchEngineConfig,
   ShieldConfig,
   SidebarWidth,
   SplitDirection,
@@ -45,12 +47,14 @@ import {
   ACCENT_THEMES,
   DEFAULT_LAYOUT_CONFIG,
   LAYOUT_PRESETS,
+  SEARCH_ENGINE_PRESETS,
   TRANSLATION_LANGUAGES,
   VPN_NODES,
 } from '../utils/storage';
 import { BROWSER_THEME_PRESETS, normalizeHex } from '../utils/browserTheme';
 
 type SettingsSection =
+  | 'search'
   | 'layout'
   | 'appearance'
   | 'home'
@@ -65,17 +69,20 @@ interface SettingsViewProps {
   ephemeral: boolean;
   shields: ShieldConfig;
   vpn: VpnConfig;
+  searchEngineConfig: SearchEngineConfig;
   translationConfig: TranslationConfig;
   extensions: ExtensionMeta[];
   bookmarks: BookmarkItem[];
   splitOpen: boolean;
   notesOpen: boolean;
+  initialSection?: SettingsSection;
   onUpdateLayout: (next: BrowserLayoutConfig) => void;
   onToggleDarkMode: (dark: boolean) => void;
   onChangeTextScale: (scale: TextScale) => void;
   onToggleEphemeral: (ephemeral: boolean) => void;
   onUpdateShields: (next: ShieldConfig) => void;
   onUpdateVpn: (next: VpnConfig) => void;
+  onUpdateSearchEngine: (next: SearchEngineConfig) => void;
   onUpdateTranslation: (next: TranslationConfig) => void;
   onToggleExtension: (id: ExtensionId) => void;
   onTogglePinExtension: (id: ExtensionId) => void;
@@ -204,17 +211,20 @@ export default function SettingsView({
   ephemeral,
   shields,
   vpn,
+  searchEngineConfig,
   translationConfig,
   extensions,
   bookmarks,
   splitOpen,
   notesOpen,
+  initialSection,
   onUpdateLayout,
   onToggleDarkMode,
   onChangeTextScale,
   onToggleEphemeral,
   onUpdateShields,
   onUpdateVpn,
+  onUpdateSearchEngine,
   onUpdateTranslation,
   onToggleExtension,
   onTogglePinExtension,
@@ -224,7 +234,7 @@ export default function SettingsView({
   onResetLayout,
   onClearAllData,
 }: SettingsViewProps) {
-  const [section, setSection] = useState<SettingsSection>('layout');
+  const [section, setSection] = useState<SettingsSection>(initialSection || 'search');
   const [newBmTitle, setNewBmTitle] = useState('');
   const [newBmUrl, setNewBmUrl] = useState('');
   const [domainDraft, setDomainDraft] = useState('');
@@ -271,10 +281,11 @@ export default function SettingsView({
   };
 
   const navItems: { id: SettingsSection; label: string; icon: React.ReactNode }[] = [
+    { id: 'search', label: 'Search Engine', icon: <Search className="w-4 h-4" /> },
+    { id: 'privacy', label: 'Privacy, Ad Block & VPN', icon: <ShieldCheck className="w-4 h-4" /> },
     { id: 'layout', label: 'Layout & Workspace', icon: <Layout className="w-4 h-4" /> },
     { id: 'appearance', label: 'Appearance & Reading', icon: <Palette className="w-4 h-4" /> },
     { id: 'home', label: 'Home & Favorites', icon: <Home className="w-4 h-4" /> },
-    { id: 'privacy', label: 'Privacy, Ad Block & VPN', icon: <ShieldCheck className="w-4 h-4" /> },
     { id: 'translate', label: 'Page Translator', icon: <Languages className="w-4 h-4" /> },
     { id: 'extensions', label: 'Extensions & Reset', icon: <Puzzle className="w-4 h-4" /> },
   ];
@@ -1356,6 +1367,125 @@ export default function SettingsView({
                   <Flame className="w-3.5 h-3.5" />
                   <span>Clear All Data</span>
                 </button>
+              </div>
+            </div>
+          )}
+
+          {/* SECTION: SEARCH ENGINE */}
+          {section === 'search' && (
+            <div className="space-y-6">
+              <div>
+                <h2 className="text-xl font-bold text-neutral-900 dark:text-neutral-50">
+                  Search Engine
+                </h2>
+                <p className="text-sm text-neutral-500 dark:text-neutral-400 mt-1">
+                  Pick the default search engine used when you type in Omara’s address bar or home screen.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {SEARCH_ENGINE_PRESETS.map((engine) => {
+                  const selected = searchEngineConfig.engineId === engine.id;
+                  return (
+                    <button
+                      key={engine.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateSearchEngine({
+                          ...searchEngineConfig,
+                          engineId: engine.id,
+                        })
+                      }
+                      className={`text-left p-4 rounded-xl border transition-all cursor-pointer ${
+                        selected
+                          ? `${accent.activeBorder} ring-1 ring-amber-500/30`
+                          : 'bg-white dark:bg-[#262626] border-neutral-200 dark:border-neutral-800 hover:border-neutral-300 dark:hover:border-neutral-700'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="text-sm font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+                            {engine.name}
+                          </span>
+                          <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shrink-0">
+                            {engine.badge}
+                          </span>
+                        </div>
+                        {selected && (
+                          <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        )}
+                      </div>
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-1.5 leading-relaxed">
+                        {engine.tagline}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Custom Search Engine Option */}
+              <div
+                className={`bg-white dark:bg-[#262626] border rounded-xl p-5 space-y-3 ${
+                  searchEngineConfig.engineId === 'custom'
+                    ? 'border-amber-500 dark:border-amber-400'
+                    : 'border-neutral-200 dark:border-neutral-800'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                      Custom Search Engine
+                    </div>
+                    <div className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
+                      Use any search engine (like Kagi, SearXNG, Mojeek, or YouTube). Put <code>%s</code> where your search text goes.
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateSearchEngine({
+                        ...searchEngineConfig,
+                        engineId: 'custom',
+                      })
+                    }
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold cursor-pointer shrink-0 ${
+                      searchEngineConfig.engineId === 'custom'
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-neutral-100 dark:bg-neutral-800 text-neutral-700 dark:text-neutral-200'
+                    }`}
+                  >
+                    {searchEngineConfig.engineId === 'custom' ? 'Active' : 'Use Custom'}
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    type="text"
+                    value={searchEngineConfig.customName}
+                    onChange={(e) =>
+                      onUpdateSearchEngine({
+                        ...searchEngineConfig,
+                        engineId: 'custom',
+                        customName: e.target.value,
+                      })
+                    }
+                    placeholder="Engine name (e.g. Kagi)"
+                    className="px-3 py-2 text-xs rounded-lg border border-neutral-200 dark:border-neutral-700 bg-[#f7f7f7] dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 outline-none"
+                  />
+                  <input
+                    type="text"
+                    value={searchEngineConfig.customUrlTemplate}
+                    onChange={(e) =>
+                      onUpdateSearchEngine({
+                        ...searchEngineConfig,
+                        engineId: 'custom',
+                        customUrlTemplate: e.target.value,
+                      })
+                    }
+                    placeholder="https://kagi.com/search?q=%s"
+                    className="sm:col-span-2 px-3 py-2 text-xs font-mono rounded-lg border border-neutral-200 dark:border-neutral-700 bg-[#f7f7f7] dark:bg-neutral-900 text-neutral-900 dark:text-neutral-100 outline-none"
+                  />
+                </div>
               </div>
             </div>
           )}

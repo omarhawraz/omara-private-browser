@@ -18,6 +18,7 @@ import {
   resolveDoHServers,
   type DesktopShieldConfig,
 } from './adblock';
+import { runOmaraPrivateSearch } from './search';
 
 const OMARA_PARTITION = 'persist:omara';
 const OMARA_EPHEMERAL_PARTITION = 'omara-ephemeral';
@@ -668,6 +669,13 @@ ipcMain.handle('omara:burn-session', async () => {
   await clearAllBrowsingSessions();
   return { ok: true };
 });
+
+ipcMain.handle(
+  'omara:private-search',
+  async (_event, query: string, familySafe = false) => {
+    return runOmaraPrivateSearch(query, Boolean(familySafe));
+  }
+);
 
 ipcMain.handle('omara:check-for-updates', async () => {
   const currentVersion = app.getVersion();

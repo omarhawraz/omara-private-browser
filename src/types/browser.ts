@@ -135,10 +135,37 @@ export interface SearchResultItem {
   source: string;
 }
 
+export interface InstantAnswerCard {
+  title: string;
+  description?: string;
+  extract: string;
+  url: string;
+  thumbnail?: string;
+  source: string;
+}
+
 export interface SearchPageData {
   query: string;
   results: SearchResultItem[];
   adsRemoved: number;
+  instantAnswer?: InstantAnswerCard | null;
+}
+
+export type SearchEngineId =
+  | 'omara'
+  | 'duckduckgo'
+  | 'brave'
+  | 'startpage'
+  | 'google'
+  | 'bing'
+  | 'qwant'
+  | 'ecosia'
+  | 'custom';
+
+export interface SearchEngineConfig {
+  engineId: SearchEngineId;
+  customName: string;
+  customUrlTemplate: string;
 }
 
 export interface TranslatedWebContent {

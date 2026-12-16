@@ -53,6 +53,7 @@ import {
   LocalFileRecord,
   PasswordEntry,
   ReaderBlock,
+  SearchEngineConfig,
   SearchPageData,
   SessionShieldStats,
   ShieldConfig,
@@ -66,10 +67,12 @@ import {
 import {
   ACCENT_THEMES,
   BROWSER_FOCUS_PROFILES,
+  buildSearchEngineUrl,
   clearAllBrowserStorage,
   DEFAULT_BOOKMARKS,
   DEFAULT_EXTENSIONS,
   DEFAULT_LAYOUT_CONFIG,
+  DEFAULT_SEARCH_ENGINE_CONFIG,
   DEFAULT_SHIELD_CONFIG,
   DEFAULT_TRANSLATION_CONFIG,
   DEFAULT_VPN_CONFIG,
@@ -199,6 +202,13 @@ export default function App() {
     ...loadLocalJson<Partial<TranslationConfig>>(
       STORAGE_KEYS.translation,
       DEFAULT_TRANSLATION_CONFIG
+    ),
+  }));
+  const [searchEngineConfig, setSearchEngineConfig] = useState<SearchEngineConfig>(() => ({
+    ...DEFAULT_SEARCH_ENGINE_CONFIG,
+    ...loadLocalJson<Partial<SearchEngineConfig>>(
+      STORAGE_KEYS.searchEngine,
+      DEFAULT_SEARCH_ENGINE_CONFIG
     ),
   }));
   const [extensions, setExtensions] = useState<ExtensionMeta[]>(() => {
@@ -429,6 +439,10 @@ export default function App() {
   useEffect(() => {
     saveLocalJson(STORAGE_KEYS.customAiProviders, customAiProviders, ephemeral);
   }, [customAiProviders, ephemeral]);
+
+  useEffect(() => {
+    saveLocalJson(STORAGE_KEYS.searchEngine, searchEngineConfig, ephemeral);
+  }, [searchEngineConfig, ephemeral]);
 
   const runDownloadLoop = useCallback(
     async (id: string, targetUrl: string, startFresh: boolean) => {
@@ -1255,43 +1269,14 @@ export default function App() {
       cancelTabTranslation(tabId);
       setOpenPopover(null);
 
-      // Handle internal Omara pages (decode omara://search?q=... directly into search)
-      if (trimmed.startsWith('omara://search?q=')) {
-        const decodedQuery = decodeURIComponent(trimmed.replace('omara://search?q=', '')).trim();
-        if (decodedQuery) {
-          if (isDesktopApp) {
-            const ddgUrl = `https://duckduckgo.com/?q=${encodeURIComponent(decodedQuery)}${
-              shields.familySafe ? '&kp=1' : ''
-            }`;
-            recordHistoryVisit({
-              url: ddgUrl,
-              title: `Search: ${decodedQuery}`,
-              host: 'duckduckgo.com',
-              kind: 'web',
-            });
-            updateTab(tabId, (tab) => {
-              const nextHistory = pushHistory
-                ? [...tab.history.slice(0, tab.historyIndex + 1), ddgUrl]
-                : tab.history;
-              return {
-                ...tab,
-                kind: 'web',
-                url: ddgUrl,
-                title: `Search: ${decodedQuery}`,
-                loading: true,
-                error: null,
-                history: nextHistory,
-                historyIndex: pushHistory ? nextHistory.length - 1 : tab.historyIndex,
-              };
-            });
-            nativeControllersRef.current.get(tabId)?.navigate(ddgUrl);
-            return;
-          }
-          const searchUrl = `omara://search?q=${encodeURIComponent(decodedQuery)}`;
+      const performSearch = async (queryText: string) => {
+        // 1. Built-in Omara Search (Private Meta-Search with Instant Knowledge Cards & Zero Ads)
+        if (searchEngineConfig.engineId === 'omara') {
+          const searchUrl = `omara://search?q=${encodeURIComponent(queryText)}`;
           recordHistoryVisit({
             url: searchUrl,
-            title: `Search: ${decodedQuery}`,
-            host: 'Private Search',
+            title: `Omara Search: ${queryText}`,
+            host: 'Omara Search',
             kind: 'search',
           });
           updateTab(tabId, (tab) => {
@@ -1302,7 +1287,7 @@ export default function App() {
               ...tab,
               kind: 'search',
               url: searchUrl,
-              title: `Search: ${decodedQuery}`,
+              title: `${queryText} — Omara Search`,
               loading: true,
               error: null,
               searchData: null,
@@ -1311,12 +1296,17 @@ export default function App() {
             };
           });
           try {
-            const resp = await fetch(
-              `/api/search?q=${encodeURIComponent(decodedQuery)}${shields.familySafe ? '&familySafe=1' : ''}`
-            );
-            const payload = (await resp.json()) as SearchPageData & { error?: string };
-            if (!resp.ok || payload.error) {
-              throw new Error(payload.error || 'Private search failed.');
+            let payload: SearchPageData & { error?: string };
+            if (isDesktopApp && window.omaraDesktop?.runPrivateSearch) {
+              payload = await window.omaraDesktop.runPrivateSearch(queryText, shields.familySafe);
+            } else {
+              const resp = await fetch(
+                `/api/search?q=${encodeURIComponent(queryText)}${shields.familySafe ? '&familySafe=1' : ''}`
+              );
+              payload = (await resp.json()) as SearchPageData & { error?: string };
+              if (!resp.ok || payload.error) {
+                throw new Error(payload.error || 'Omara Search failed.');
+              }
             }
             if (payload.adsRemoved > 0) {
               setStats((s) => ({ ...s, adsBlocked: s.adsBlocked + payload.adsRemoved }));
@@ -1331,9 +1321,77 @@ export default function App() {
             updateTab(tabId, (tab) => ({
               ...tab,
               loading: false,
-              error: err instanceof Error ? err.message : 'Unable to reach private search.',
+              error: err instanceof Error ? err.message : 'Unable to reach Omara Search.',
             }));
           }
+          return;
+        }
+
+        // 2. External or Custom Search Engine chosen in Settings (DuckDuckGo, Brave, Startpage, Google, Bing, Qwant, Ecosia, Custom)
+        const targetSearchUrl = buildSearchEngineUrl(
+          queryText,
+          searchEngineConfig,
+          shields.familySafe
+        );
+        let host = targetSearchUrl;
+        try {
+          host = new URL(targetSearchUrl).hostname;
+        } catch {
+          host = 'Search';
+        }
+        recordHistoryVisit({
+          url: targetSearchUrl,
+          title: `Search: ${queryText}`,
+          host,
+          kind: 'web',
+        });
+        updateTab(tabId, (tab) => {
+          const nextHistory = pushHistory
+            ? [...tab.history.slice(0, tab.historyIndex + 1), targetSearchUrl]
+            : tab.history;
+          return {
+            ...tab,
+            kind: 'web',
+            url: targetSearchUrl,
+            title: `Search: ${queryText}`,
+            loading: true,
+            error: null,
+            history: nextHistory,
+            historyIndex: pushHistory ? nextHistory.length - 1 : tab.historyIndex,
+          };
+        });
+        if (isDesktopApp) {
+          nativeControllersRef.current.get(tabId)?.navigate(targetSearchUrl);
+        } else {
+          // Web preview mode fallback: open via /api/search if external search engine selected
+          try {
+            const resp = await fetch(
+              `/api/search?q=${encodeURIComponent(queryText)}${shields.familySafe ? '&familySafe=1' : ''}`
+            );
+            const payload = (await resp.json()) as SearchPageData & { error?: string };
+            if (!resp.ok || payload.error) throw new Error(payload.error || 'Search failed.');
+            updateTab(tabId, (tab) => ({
+              ...tab,
+              kind: 'search',
+              loading: false,
+              searchData: payload,
+              error: null,
+            }));
+          } catch (err) {
+            updateTab(tabId, (tab) => ({
+              ...tab,
+              loading: false,
+              error: err instanceof Error ? err.message : 'Search failed.',
+            }));
+          }
+        }
+      };
+
+      // Handle internal Omara pages (decode omara://search?q=... directly into search)
+      if (trimmed.startsWith('omara://search?q=')) {
+        const decodedQuery = decodeURIComponent(trimmed.replace('omara://search?q=', '')).trim();
+        if (decodedQuery) {
+          await performSearch(decodedQuery);
           return;
         }
       }
@@ -1353,7 +1411,7 @@ export default function App() {
           passwords: 'Password Vault',
           history: 'Browsing History',
           downloads: 'Download Manager',
-          search: 'Search',
+          search: 'Omara Search',
           web: 'Web Page',
         };
 
@@ -1387,82 +1445,7 @@ export default function App() {
 
       // Ad-free private search vs direct URL browse
       if (!looksLikeUrl(trimmed)) {
-        if (isDesktopApp) {
-          const ddgUrl = `https://duckduckgo.com/?q=${encodeURIComponent(trimmed)}${
-            shields.familySafe ? '&kp=1' : ''
-          }`;
-          recordHistoryVisit({
-            url: ddgUrl,
-            title: `Search: ${trimmed}`,
-            host: 'duckduckgo.com',
-            kind: 'web',
-          });
-          updateTab(tabId, (tab) => {
-            const nextHistory = pushHistory
-              ? [...tab.history.slice(0, tab.historyIndex + 1), ddgUrl]
-              : tab.history;
-            return {
-              ...tab,
-              kind: 'web',
-              url: ddgUrl,
-              title: `Search: ${trimmed}`,
-              loading: true,
-              error: null,
-              history: nextHistory,
-              historyIndex: pushHistory ? nextHistory.length - 1 : tab.historyIndex,
-            };
-          });
-          nativeControllersRef.current.get(tabId)?.navigate(ddgUrl);
-          return;
-        }
-        const searchUrl = `omara://search?q=${encodeURIComponent(trimmed)}`;
-        recordHistoryVisit({
-          url: searchUrl,
-          title: `Search: ${trimmed}`,
-          host: 'Private Search',
-          kind: 'search',
-        });
-        updateTab(tabId, (tab) => {
-          const nextHistory = pushHistory
-            ? [...tab.history.slice(0, tab.historyIndex + 1), searchUrl]
-            : tab.history;
-          return {
-            ...tab,
-            kind: 'search',
-            url: searchUrl,
-            title: `Search: ${trimmed}`,
-            loading: true,
-            error: null,
-            searchData: null,
-            history: nextHistory,
-            historyIndex: pushHistory ? nextHistory.length - 1 : tab.historyIndex,
-          };
-        });
-
-        try {
-          const resp = await fetch(
-            `/api/search?q=${encodeURIComponent(trimmed)}${shields.familySafe ? '&familySafe=1' : ''}`
-          );
-          const payload = (await resp.json()) as SearchPageData & { error?: string };
-          if (!resp.ok || payload.error) {
-            throw new Error(payload.error || 'Private search failed.');
-          }
-          if (payload.adsRemoved > 0) {
-            setStats((s) => ({ ...s, adsBlocked: s.adsBlocked + payload.adsRemoved }));
-          }
-          updateTab(tabId, (tab) => ({
-            ...tab,
-            loading: false,
-            searchData: payload,
-            error: null,
-          }));
-        } catch (err) {
-          updateTab(tabId, (tab) => ({
-            ...tab,
-            loading: false,
-            error: err instanceof Error ? err.message : 'Unable to reach private search.',
-          }));
-        }
+        await performSearch(trimmed);
         return;
       }
 
@@ -1598,6 +1581,8 @@ export default function App() {
       translateTabPage,
       recordHistoryVisit,
       updateTab,
+      searchEngineConfig,
+      isDesktopApp,
     ]
   );
 
@@ -3702,6 +3687,7 @@ export default function App() {
           error={activeTab.error}
           data={activeTab.searchData}
           onNavigate={(input) => executeNavigation(activeTab.id, input)}
+          onOpenSearchSettings={() => executeNavigation(activeTab.id, 'omara://settings')}
         />
       )}
 
@@ -3791,6 +3777,7 @@ export default function App() {
           ephemeral={ephemeral}
           shields={shields}
           vpn={vpn}
+          searchEngineConfig={searchEngineConfig}
           translationConfig={translationConfig}
           extensions={extensions}
           bookmarks={bookmarks}
@@ -3802,6 +3789,7 @@ export default function App() {
           onToggleEphemeral={setEphemeral}
           onUpdateShields={setShields}
           onUpdateVpn={setVpn}
+          onUpdateSearchEngine={setSearchEngineConfig}
           onUpdateTranslation={setTranslationConfig}
           onToggleExtension={(id) =>
             setExtensions((prev) =>

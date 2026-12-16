@@ -2,7 +2,7 @@
   "name": "omara-private-browser",
   "productName": "Omara Private Browser",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "A zero-login Chromium privacy browser with built-in ad & tracker blocking, VPN routing controls, and offline Excel & Word workspaces.",
   "author": {
     "name": "Omar Hawraz",

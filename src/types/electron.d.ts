@@ -69,6 +69,22 @@ export interface OmaraDesktopBridge {
     dnsProvider?: string;
   }) => Promise<{ ok: boolean; mode: string }>;
   burnSession: () => Promise<{ ok: boolean }>;
+  runPrivateSearch: (
+    query: string,
+    familySafe?: boolean
+  ) => Promise<{
+    query: string;
+    results: { title: string; url: string; displayUrl: string; snippet: string; source: string }[];
+    adsRemoved: number;
+    instantAnswer?: {
+      title: string;
+      description?: string;
+      extract: string;
+      url: string;
+      thumbnail?: string;
+      source: string;
+    } | null;
+  }>;
   checkForUpdates: () => Promise<DesktopUpdateCheckResult>;
   openExternal: (url: string) => Promise<void>;
   showItemInFolder: (filePath: string) => Promise<void>;

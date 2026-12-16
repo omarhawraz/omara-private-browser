@@ -5,6 +5,8 @@ import {
   BrowserLayoutConfig,
   ExtensionMeta,
   LocalFileRecord,
+  SearchEngineConfig,
+  SearchEngineId,
   ShieldConfig,
   StickyNoteItem,
   TranslationConfig,
@@ -31,6 +33,7 @@ export const STORAGE_KEYS = {
   downloads: 'omara_downloads_v1',
   aiProvider: 'omara_ai_provider_v1',
   customAiProviders: 'omara_custom_ai_providers_v1',
+  searchEngine: 'omara_search_engine_v1',
 };
 
 export const DEFAULT_LAYOUT_CONFIG: BrowserLayoutConfig = {
@@ -420,6 +423,111 @@ export const DEFAULT_VPN_CONFIG: VpnConfig = {
   splitTunnelBypass: [],
   customProxyUrl: '',
 };
+
+export interface SearchEnginePreset {
+  id: Exclude<SearchEngineId, 'custom'>;
+  name: string;
+  tagline: string;
+  badge: string;
+  urlTemplate: string;
+  safeSearchParam?: string;
+}
+
+export const SEARCH_ENGINE_PRESETS: SearchEnginePreset[] = [
+  {
+    id: 'omara',
+    name: 'Omara Search',
+    tagline: 'Built-in ad-free private meta-search with instant Wikipedia knowledge cards',
+    badge: 'Built-in · Zero Ads',
+    urlTemplate: 'omara://search?q=%s',
+  },
+  {
+    id: 'duckduckgo',
+    name: 'DuckDuckGo',
+    tagline: 'Private search that never tracks your history or profiles you',
+    badge: 'Private',
+    urlTemplate: 'https://duckduckgo.com/?q=%s',
+    safeSearchParam: '&kp=1',
+  },
+  {
+    id: 'brave',
+    name: 'Brave Search',
+    tagline: 'Independent privacy-first search index with zero tracking',
+    badge: 'Independent',
+    urlTemplate: 'https://search.brave.com/search?q=%s',
+    safeSearchParam: '&safesearch=strict',
+  },
+  {
+    id: 'startpage',
+    name: 'Startpage',
+    tagline: 'Google search results delivered privately without Google tracking',
+    badge: 'Private Google',
+    urlTemplate: 'https://www.startpage.com/sp/search?query=%s',
+  },
+  {
+    id: 'google',
+    name: 'Google',
+    tagline: 'Classic Google Search (ads still blocked by Omara Shield)',
+    badge: 'Popular',
+    urlTemplate: 'https://www.google.com/search?q=%s',
+    safeSearchParam: '&safe=active',
+  },
+  {
+    id: 'bing',
+    name: 'Bing',
+    tagline: 'Microsoft Bing web search',
+    badge: 'Web',
+    urlTemplate: 'https://www.bing.com/search?q=%s',
+    safeSearchParam: '&adlt=strict',
+  },
+  {
+    id: 'qwant',
+    name: 'Qwant',
+    tagline: 'European privacy-respecting search engine',
+    badge: 'EU Privacy',
+    urlTemplate: 'https://www.qwant.com/?q=%s',
+  },
+  {
+    id: 'ecosia',
+    name: 'Ecosia',
+    tagline: 'Search engine that plants trees around the world',
+    badge: 'Eco-Friendly',
+    urlTemplate: 'https://www.ecosia.org/search?q=%s',
+  },
+];
+
+export const DEFAULT_SEARCH_ENGINE_CONFIG: SearchEngineConfig = {
+  engineId: 'omara',
+  customName: 'Custom Search',
+  customUrlTemplate: 'https://kagi.com/search?q=%s',
+};
+
+export function buildSearchEngineUrl(
+  query: string,
+  config: SearchEngineConfig,
+  familySafe = false
+): string {
+  const encoded = encodeURIComponent(query.trim());
+  if (config.engineId === 'omara') {
+    return `omara://search?q=${encoded}`;
+  }
+  if (config.engineId === 'custom') {
+    const raw = (config.customUrlTemplate || '').trim();
+    if (raw) {
+      const normalized = /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
+      return normalized.includes('%s')
+        ? normalized.replace(/%s/g, encoded)
+        : `${normalized}${normalized.includes('?') ? '&' : '?'}q=${encoded}`;
+    }
+  }
+  const preset =
+    SEARCH_ENGINE_PRESETS.find((p) => p.id === config.engineId) || SEARCH_ENGINE_PRESETS[1];
+  let url = preset.urlTemplate.replace(/%s/g, encoded);
+  if (familySafe && preset.safeSearchParam) {
+    url += preset.safeSearchParam;
+  }
+  return url;
+}
 
 export const DEFAULT_EXTENSIONS: ExtensionMeta[] = [
   {
