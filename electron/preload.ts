@@ -88,6 +88,14 @@ const omaraDesktopApi = {
     ipcRenderer.invoke('omara:show-item-in-folder', filePath),
   openFilePath: (filePath: string): Promise<string> =>
     ipcRenderer.invoke('omara:open-file-path', filePath),
+  openDownloadsFolder: (): Promise<string> =>
+    ipcRenderer.invoke('omara:open-downloads-folder'),
+  checkFilesExist: (paths: string[]): Promise<Record<string, boolean>> =>
+    ipcRenderer.invoke('omara:check-files-exist', paths),
+  controlDownload: (
+    id: string,
+    action: 'pause' | 'resume' | 'cancel'
+  ): Promise<{ ok: boolean }> => ipcRenderer.invoke('omara:control-download', id, action),
   onBlockedEvent: (callback: (event: DesktopBlockedEvent) => void): (() => void) => {
     const listener = (_e: Electron.IpcRendererEvent, payload: DesktopBlockedEvent) =>
       callback(payload);

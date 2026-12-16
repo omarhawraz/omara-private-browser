@@ -397,6 +397,8 @@ export interface DownloadRecord {
   updatedAt: number;
   completedAt?: number;
   error?: string | null;
+  savePath?: string;
+  removed?: boolean;
   source: 'remote' | 'local-inspect';
   inspection?: FileInspectionReport | null;
 }

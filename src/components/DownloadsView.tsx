@@ -10,8 +10,10 @@ import {
   FileImage,
   FileSpreadsheet,
   FileText,
+  Folder,
   FolderOpen,
   HardDrive,
+  MoreHorizontal,
   Pause,
   Play,
   RotateCw,
@@ -927,12 +929,68 @@ export default function DownloadsView({
   );
 }
 
+function renderFlyoutFileIcon(filename: string, dimmed: boolean) {
+  const ext = filename.split('.').pop()?.toLowerCase() || '';
+  const dimClass = dimmed ? 'opacity-60' : '';
+
+  // Executable / Installer app-window icon (matches Windows .exe icon feel)
+  if (['exe', 'msi', 'dmg', 'pkg', 'appimage'].includes(ext)) {
+    return (
+      <span
+        aria-hidden="true"
+        className={`mt-0.5 inline-flex flex-col w-6 h-5 rounded-[3px] border border-neutral-400/70 dark:border-neutral-500/70 bg-neutral-100 dark:bg-neutral-200 overflow-hidden shrink-0 ${dimClass}`}
+      >
+        <span className="h-1.5 w-full bg-neutral-300 dark:bg-neutral-400/80 border-b border-neutral-400/60" />
+        <span className="flex-1 mx-0.5 my-0.5 rounded-[1px] bg-sky-500" />
+      </span>
+    );
+  }
+
+  // Archive / Zip folder icon
+  if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) {
+    return (
+      <span
+        aria-hidden="true"
+        className={`mt-0.5 relative inline-flex items-center justify-center w-6 h-5 rounded-[3px] bg-amber-400 dark:bg-amber-500 text-amber-950 shrink-0 ${dimClass}`}
+      >
+        <Archive className="w-3.5 h-3.5" />
+      </span>
+    );
+  }
+
+  if (['xlsx', 'xls', 'csv'].includes(ext)) {
+    return (
+      <FileSpreadsheet
+        className={`mt-0.5 w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0 ${dimClass}`}
+      />
+    );
+  }
+
+  if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg'].includes(ext)) {
+    return (
+      <FileImage
+        className={`mt-0.5 w-5 h-5 text-sky-600 dark:text-sky-400 shrink-0 ${dimClass}`}
+      />
+    );
+  }
+
+  return (
+    <FileText
+      className={`mt-0.5 w-5 h-5 text-neutral-400 dark:text-neutral-400 shrink-0 ${dimClass}`}
+    />
+  );
+}
+
 interface DownloadPopoverProps {
   downloads: DownloadRecord[];
   anchorBottom?: boolean;
   onStartDownload: (url: string) => void;
   onPauseDownload: (id: string) => void;
   onResumeDownload: (id: string) => void;
+  onCancelDownload: (id: string) => void;
+  onRetryDownload: (id: string) => void;
+  onDeleteDownload: (id: string) => void;
+  onClearFinished: () => void;
   onOpenFullManager: () => void;
   onNotify: (msg: string) => void;
   onClose: () => void;
@@ -941,167 +999,447 @@ interface DownloadPopoverProps {
 export function DownloadPopover({
   downloads,
   anchorBottom = false,
-  onStartDownload,
   onPauseDownload,
   onResumeDownload,
+  onCancelDownload,
+  onRetryDownload,
+  onDeleteDownload,
+  onClearFinished,
   onOpenFullManager,
   onNotify,
   onClose,
 }: DownloadPopoverProps) {
-  const [quickUrl, setQuickUrl] = useState('');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [filePresence, setFilePresence] = useState<Record<string, boolean>>({});
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
-  const handleSave = async (item: DownloadRecord) => {
+  // Check on disk whether completed desktop downloads still exist (shows strikethrough + "Removed" if deleted)
+  useEffect(() => {
+    const check = window.omaraDesktop?.checkFilesExist;
+    if (!check) return;
+    const paths = downloads
+      .filter((d) => d.status === 'completed' && d.savePath)
+      .map((d) => d.savePath as string);
+    if (paths.length === 0) return;
+    let alive = true;
+    void check(paths).then((res) => {
+      if (alive && res) setFilePresence(res);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [downloads]);
+
+  useEffect(() => {
+    if (searchOpen) {
+      window.setTimeout(() => searchInputRef.current?.focus(), 20);
+    }
+  }, [searchOpen]);
+
+  const visibleDownloads = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = q
+      ? downloads.filter(
+          (d) =>
+            d.filename.toLowerCase().includes(q) ||
+            d.host.toLowerCase().includes(q) ||
+            d.url.toLowerCase().includes(q)
+        )
+      : downloads;
+    return list.slice(0, 7);
+  }, [downloads, searchQuery]);
+
+  const handleOpenFile = async (item: DownloadRecord) => {
+    if (item.savePath && window.omaraDesktop?.openFilePath) {
+      const err = await window.omaraDesktop.openFilePath(item.savePath);
+      if (err) {
+        setFilePresence((prev) => ({ ...prev, [item.savePath!]: false }));
+        onNotify(`${item.filename} was moved or removed from disk.`);
+      }
+      return;
+    }
     const bytes = await loadDownloadBytes(item.id);
     if (!bytes) {
-      onNotify('Offline file data missing. Open Download Manager to retry.');
+      onNotify('File is no longer stored locally.');
       return;
     }
     triggerBrowserSave(bytes, item.filename, item.mimeType);
-    onNotify(`Saved ${item.filename}`);
+    onNotify(`Opened ${item.filename}`);
+  };
+
+  const handleOpenDownloadsFolder = async () => {
+    if (window.omaraDesktop?.openDownloadsFolder) {
+      await window.omaraDesktop.openDownloadsFolder();
+    } else {
+      onOpenFullManager();
+      onClose();
+    }
+  };
+
+  const handleShowInFolder = async (item: DownloadRecord) => {
+    if (item.savePath && window.omaraDesktop?.showItemInFolder) {
+      await window.omaraDesktop.showItemInFolder(item.savePath);
+    } else {
+      onOpenFullManager();
+      onClose();
+    }
   };
 
   return (
     <div
-      onClick={(e) => e.stopPropagation()}
-      className={`absolute right-0 ${
+      onClick={(e) => {
+        e.stopPropagation();
+        if (moreMenuOpen) setMoreMenuOpen(false);
+      }}
+      style={{
+        backgroundColor: 'var(--omara-ntp-surface)',
+        borderColor: 'var(--omara-border)',
+      }}
+      className={`omara-popover-enter absolute right-0 ${
         anchorBottom ? 'bottom-11' : 'top-11'
-      } z-50 w-88 max-w-[calc(100vw-16px)] max-h-[74dvh] overflow-y-auto bg-white dark:bg-[#2b2b2b] border border-neutral-200 dark:border-[#3d3d3d] rounded-xl shadow-xl p-4`}
+      } z-50 w-[356px] max-w-[calc(100vw-16px)] max-h-[78dvh] flex flex-col border rounded-2xl shadow-2xl overflow-hidden`}
     >
-      <div className="flex items-center justify-between pb-3 border-b border-neutral-200 dark:border-neutral-800">
-        <div className="flex items-center gap-2">
-          <Download className="w-4 h-4 text-sky-600 dark:text-sky-400" />
-          <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-            Omara Download Manager
-          </span>
+      {/* Header: Downloads + Folder / Search / More (...) */}
+      <div
+        style={{ borderColor: 'var(--omara-border)' }}
+        className="relative flex items-center justify-between px-4 py-3 border-b shrink-0"
+      >
+        <h2 className="text-[15px] font-semibold tracking-tight text-neutral-900 dark:text-neutral-100">
+          Downloads
+        </h2>
+
+        <div className="flex items-center gap-0.5">
+          <button
+            type="button"
+            onClick={() => void handleOpenDownloadsFolder()}
+            title="Open downloads folder"
+            aria-label="Open downloads folder"
+            className="p-1.5 rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-black/6 dark:hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <Folder className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSearchOpen((v) => !v);
+              if (searchOpen) setSearchQuery('');
+            }}
+            title="Search downloads"
+            aria-label="Search downloads"
+            style={
+              searchOpen
+                ? {
+                    backgroundColor: 'var(--omara-accent-soft)',
+                    color: 'var(--omara-accent-text)',
+                  }
+                : undefined
+            }
+            className="p-1.5 rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-black/6 dark:hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <Search className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setMoreMenuOpen((v) => !v);
+            }}
+            title="More options"
+            aria-label="More download options"
+            className="p-1.5 rounded-lg text-neutral-600 dark:text-neutral-300 hover:bg-black/6 dark:hover:bg-white/10 transition-colors cursor-pointer"
+          >
+            <MoreHorizontal className="w-4 h-4" />
+          </button>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Close downloads panel"
-          className="p-1 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 rounded cursor-pointer"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
+
+        {/* Compact More (...) dropdown */}
+        {moreMenuOpen && (
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              backgroundColor: 'var(--omara-ntp-surface)',
+              borderColor: 'var(--omara-border)',
+            }}
+            className="omara-popover-enter absolute right-3 top-11 z-30 w-52 rounded-xl border shadow-xl py-1 text-xs"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setMoreMenuOpen(false);
+                void handleOpenDownloadsFolder();
+              }}
+              className="w-full px-3 py-2 text-left text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/8 flex items-center gap-2 cursor-pointer"
+            >
+              <FolderOpen className="w-3.5 h-3.5 opacity-75" />
+              <span>Open downloads folder</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMoreMenuOpen(false);
+                onClearFinished();
+              }}
+              className="w-full px-3 py-2 text-left text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/8 flex items-center gap-2 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5 opacity-75" />
+              <span>Clear completed downloads</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMoreMenuOpen(false);
+                onOpenFullManager();
+                onClose();
+              }}
+              className="w-full px-3 py-2 text-left text-neutral-700 dark:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/8 flex items-center gap-2 cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 opacity-75" />
+              <span>Open Downloads page</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!quickUrl.trim()) return;
-          onStartDownload(quickUrl.trim());
-          setQuickUrl('');
-        }}
-        className="mt-3 flex items-center gap-1.5"
-      >
-        <input
-          type="text"
-          value={quickUrl}
-          onChange={(e) => setQuickUrl(e.target.value)}
-          placeholder="Paste file URL to download..."
-          aria-label="Quick download URL"
-          className="flex-1 min-w-0 px-2.5 py-1.5 text-xs font-mono bg-[#f7f7f7] dark:bg-[#1e1e1e] border border-neutral-200 dark:border-neutral-800 rounded-lg text-neutral-900 dark:text-neutral-100 placeholder:font-sans placeholder:text-neutral-400 focus:outline-none focus:border-sky-600 dark:focus:border-sky-400"
-        />
-        <button
-          type="submit"
-          className="px-2.5 py-1.5 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 rounded-lg transition-colors cursor-pointer shrink-0"
+      {/* Optional Inline Search Input */}
+      {searchOpen && (
+        <div
+          style={{ borderColor: 'var(--omara-border)' }}
+          className="px-3.5 py-2 border-b shrink-0"
         >
-          Get
-        </button>
-      </form>
+          <div
+            style={{
+              backgroundColor: 'var(--omara-omnibox)',
+              borderColor: 'var(--omara-border)',
+            }}
+            className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg border"
+          >
+            <Search className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+            <input
+              ref={searchInputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search downloads..."
+              aria-label="Search downloads"
+              className="flex-1 min-w-0 bg-transparent text-xs text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Clear search"
+                className="text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
-      <div className="mt-3 max-h-64 overflow-y-auto space-y-2">
-        {downloads.length === 0 ? (
-          <div className="py-6 text-center text-xs text-neutral-500 dark:text-neutral-400">
-            No downloads yet. Paste a file URL above or open the full manager to inspect local files offline.
+      {/* Downloads List */}
+      <div className="flex-1 overflow-y-auto px-2 py-2 space-y-0.5">
+        {visibleDownloads.length === 0 ? (
+          <div className="py-10 px-4 text-center space-y-1.5">
+            <Download className="w-6 h-6 mx-auto text-neutral-400/70" />
+            <p className="text-xs font-medium text-neutral-600 dark:text-neutral-300">
+              {searchQuery ? 'No matching downloads' : 'No downloads yet'}
+            </p>
+            <p className="text-[11px] text-neutral-400 dark:text-neutral-500">
+              Files you download from any website will appear right here.
+            </p>
           </div>
         ) : (
-          downloads.slice(0, 6).map((item) => {
+          visibleDownloads.map((item) => {
             const pct = getProgressPercent(item);
+            const missingOnDisk = Boolean(
+              item.status === 'completed' && item.savePath && filePresence[item.savePath] === false
+            );
+            const isRemoved = Boolean(item.removed || missingOnDisk);
+            const isCancelled = item.status === 'canceled';
+            const isActive = item.status === 'downloading' || item.status === 'queued';
+            const isPaused = item.status === 'paused';
+            const isCompletedAvailable = item.status === 'completed' && !isRemoved;
+
             return (
               <div
                 key={item.id}
-                className="p-2.5 rounded-lg border border-neutral-200 dark:border-neutral-800 bg-[#f7f7f7]/70 dark:bg-[#1e1e1e]/60"
+                className="group relative flex items-start gap-3 px-2.5 py-2.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/6 transition-colors"
               >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {renderCategoryIcon(item)}
-                    <div className="min-w-0">
-                      <div className="text-xs font-medium text-neutral-900 dark:text-neutral-100 truncate">
-                        {item.filename}
-                      </div>
-                      <div className="text-[10px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
-                        {formatBytes(item.receivedBytes)}
-                        {item.totalBytes ? ` / ${formatBytes(item.totalBytes)}` : ''}
-                        {item.status === 'paused' ? ' · Paused' : ''}
-                        {item.status === 'completed' && item.inspection
-                          ? ` · ${item.inspection.riskLevel === 'safe' ? 'Verified' : item.inspection.riskLevel}`
-                          : ''}
-                      </div>
-                    </div>
+                {renderFlyoutFileIcon(item.filename, isRemoved)}
+
+                <div className="flex-1 min-w-0 pr-1">
+                  <div
+                    title={item.filename}
+                    className={`text-[13px] leading-snug break-words line-clamp-2 ${
+                      isRemoved
+                        ? 'line-through text-neutral-400 dark:text-neutral-500 font-normal'
+                        : 'text-neutral-900 dark:text-neutral-100 font-medium'
+                    }`}
+                  >
+                    {item.filename}
                   </div>
-                  <div className="flex items-center gap-1 shrink-0">
-                    {item.status === 'downloading' && (
+
+                  {/* Status / Action Line */}
+                  <div className="mt-0.5 text-xs">
+                    {isCompletedAvailable && (
+                      <button
+                        type="button"
+                        onClick={() => void handleOpenFile(item)}
+                        className="text-sky-600 dark:text-sky-400 hover:underline font-medium cursor-pointer"
+                      >
+                        Open file
+                      </button>
+                    )}
+
+                    {isRemoved && (
+                      <span className="text-neutral-400 dark:text-neutral-500">Removed</span>
+                    )}
+
+                    {isCancelled && (
+                      <span className="text-neutral-400 dark:text-neutral-500">Cancelled</span>
+                    )}
+
+                    {item.status === 'failed' && (
+                      <span className="text-red-500 dark:text-red-400">Failed</span>
+                    )}
+
+                    {(isActive || isPaused) && (
+                      <div className="mt-1 space-y-1">
+                        <div className="text-[11px] font-mono tabular-nums text-neutral-500 dark:text-neutral-400">
+                          {formatBytes(item.receivedBytes)}
+                          {item.totalBytes ? ` / ${formatBytes(item.totalBytes)}` : ''}
+                          {isPaused ? ' · Paused' : ` · ${pct}%`}
+                        </div>
+                        <div className="h-1 w-full bg-black/10 dark:bg-white/10 rounded-full overflow-hidden">
+                          <div
+                            className={`h-full rounded-full transition-all ${
+                              isPaused ? 'bg-amber-500' : 'bg-sky-500'
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Hover Quick Actions */}
+                <div className="flex items-center gap-0.5 shrink-0 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                  {isActive && (
+                    <>
                       <button
                         type="button"
                         onClick={() => onPauseDownload(item.id)}
                         title="Pause"
-                        className="p-1 text-amber-700 dark:text-amber-400 hover:bg-amber-100 dark:hover:bg-amber-950/50 rounded cursor-pointer"
+                        aria-label="Pause download"
+                        className="p-1.5 rounded-lg text-neutral-500 dark:text-neutral-300 hover:bg-black/8 dark:hover:bg-white/12 cursor-pointer"
                       >
                         <Pause className="w-3.5 h-3.5" />
                       </button>
-                    )}
-                    {item.status === 'paused' && (
+                      <button
+                        type="button"
+                        onClick={() => onCancelDownload(item.id)}
+                        title="Cancel"
+                        aria-label="Cancel download"
+                        className="p-1.5 rounded-lg text-neutral-500 dark:text-neutral-300 hover:bg-black/8 dark:hover:bg-white/12 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
+
+                  {isPaused && (
+                    <>
                       <button
                         type="button"
                         onClick={() => onResumeDownload(item.id)}
                         title="Resume"
-                        className="p-1 text-sky-700 dark:text-sky-400 hover:bg-sky-100 dark:hover:bg-sky-950/50 rounded cursor-pointer"
+                        aria-label="Resume download"
+                        className="p-1.5 rounded-lg text-sky-600 dark:text-sky-400 hover:bg-black/8 dark:hover:bg-white/12 cursor-pointer"
                       >
                         <Play className="w-3.5 h-3.5" />
                       </button>
-                    )}
-                    {item.status === 'completed' && (
                       <button
                         type="button"
-                        onClick={() => handleSave(item)}
-                        title="Save to computer"
-                        className="p-1 text-neutral-600 dark:text-neutral-300 hover:bg-neutral-200 dark:hover:bg-neutral-800 rounded cursor-pointer"
+                        onClick={() => onCancelDownload(item.id)}
+                        title="Cancel"
+                        aria-label="Cancel download"
+                        className="p-1.5 rounded-lg text-neutral-500 dark:text-neutral-300 hover:bg-black/8 dark:hover:bg-white/12 cursor-pointer"
                       >
-                        <Download className="w-3.5 h-3.5" />
+                        <X className="w-3.5 h-3.5" />
                       </button>
-                    )}
-                  </div>
+                    </>
+                  )}
+
+                  {isCompletedAvailable && (
+                    <button
+                      type="button"
+                      onClick={() => void handleShowInFolder(item)}
+                      title="Show in folder"
+                      aria-label="Show in folder"
+                      className="p-1.5 rounded-lg text-neutral-500 dark:text-neutral-300 hover:bg-black/8 dark:hover:bg-white/12 cursor-pointer"
+                    >
+                      <Folder className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  {(isCancelled || item.status === 'failed') && item.url && (
+                    <button
+                      type="button"
+                      onClick={() => onRetryDownload(item.id)}
+                      title="Retry download"
+                      aria-label="Retry download"
+                      className="p-1.5 rounded-lg text-neutral-500 dark:text-neutral-300 hover:bg-black/8 dark:hover:bg-white/12 cursor-pointer"
+                    >
+                      <RotateCw className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+
+                  {!isActive && !isPaused && (
+                    <button
+                      type="button"
+                      onClick={() => onDeleteDownload(item.id)}
+                      title="Remove from list"
+                      aria-label="Remove download from list"
+                      className="p-1.5 rounded-lg text-neutral-500 dark:text-neutral-300 hover:text-red-500 hover:bg-black/8 dark:hover:bg-white/12 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  )}
                 </div>
-                {(item.status === 'downloading' || item.status === 'paused') && (
-                  <div className="mt-2 h-1 bg-neutral-200 dark:bg-neutral-800 rounded-full overflow-hidden">
-                    <div
-                      className={`h-full rounded-full ${
-                        item.status === 'paused' ? 'bg-amber-500' : 'bg-sky-600'
-                      }`}
-                      style={{ width: `${pct}%` }}
-                    />
-                  </div>
-                )}
               </div>
             );
           })
         )}
       </div>
 
-      <div className="mt-3 pt-3 border-t border-neutral-200 dark:border-neutral-800 flex items-center justify-between gap-2">
-        <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
-          Offline SHA-256 check
-        </span>
+      {/* Footer: Clean "See more" pill button on bottom-left */}
+      <div
+        style={{ borderColor: 'var(--omara-border)' }}
+        className="px-3.5 py-2.5 border-t flex items-center justify-between shrink-0"
+      >
         <button
           type="button"
           onClick={() => {
             onOpenFullManager();
             onClose();
           }}
-          className="px-3 py-1.5 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+          style={{ borderColor: 'var(--omara-border)' }}
+          className="px-3 py-1.5 text-xs font-medium rounded-lg border text-neutral-800 dark:text-neutral-100 hover:bg-black/5 dark:hover:bg-white/8 transition-colors cursor-pointer"
         >
-          Full Manager
+          See more
         </button>
+
+        {downloads.length > 0 && (
+          <span className="text-[11px] text-neutral-400 dark:text-neutral-500 font-mono tabular-nums">
+            {downloads.length} {downloads.length === 1 ? 'item' : 'items'}
+          </span>
+        )}
       </div>
     </div>
   );

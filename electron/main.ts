@@ -62,6 +62,7 @@ let shieldConfig: DesktopShieldConfig = {
 let activeDnsProvider = 'Automatic (System + Encrypted DNS)';
 
 const configuredSessions = new WeakSet<Session>();
+const activeDownloadItems = new Map<string, Electron.DownloadItem>();
 
 function getCleanChromeUserAgent(): string {
   const chromeVer = process.versions.chrome || '134.0.0.0';
@@ -275,19 +276,29 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
     callback(allowed.has(permission));
   });
 
-  // Real browser downloads wired into Omara's Downloads panel
+  // Real browser downloads wired into Omara's Downloads flyout & panel
   targetSession.on('will-download', (_event, item) => {
     const downloadId = `dl-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
     const downloadsDir = app.getPath('downloads');
-    const safeName = path.basename(item.getFilename() || 'download.bin');
-    const savePath = path.join(downloadsDir, safeName);
+    const rawName = path.basename(item.getFilename() || 'download.bin');
+    const ext = path.extname(rawName);
+    const stem = ext ? rawName.slice(0, -ext.length) : rawName;
+    let candidateName = rawName;
+    let savePath = path.join(downloadsDir, candidateName);
+    let suffix = 1;
+    while (fsSync.existsSync(savePath) && suffix < 100) {
+      candidateName = `${stem} (${suffix})${ext}`;
+      savePath = path.join(downloadsDir, candidateName);
+      suffix += 1;
+    }
     item.setSavePath(savePath);
+    activeDownloadItems.set(downloadId, item);
 
     const emitState = (state: 'progressing' | 'completed' | 'cancelled' | 'interrupted') => {
       if (!mainWindow || mainWindow.isDestroyed()) return;
       mainWindow.webContents.send('omara:download-event', {
         id: downloadId,
-        filename: safeName,
+        filename: candidateName,
         url: item.getURL(),
         savePath: item.getSavePath(),
         mimeType: item.getMimeType() || 'application/octet-stream',
@@ -304,6 +315,7 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
     });
 
     item.once('done', (_e, state) => {
+      activeDownloadItems.delete(downloadId);
       if (state === 'completed') emitState('completed');
       else if (state === 'cancelled') emitState('cancelled');
       else emitState('interrupted');
@@ -749,6 +761,41 @@ ipcMain.handle('omara:open-file-path', async (_event, filePath: string) => {
   if (!filePath) return '';
   return shell.openPath(filePath);
 });
+
+ipcMain.handle('omara:open-downloads-folder', async () => {
+  return shell.openPath(app.getPath('downloads'));
+});
+
+ipcMain.handle('omara:check-files-exist', (_event, paths: string[]) => {
+  const result: Record<string, boolean> = {};
+  if (!Array.isArray(paths)) return result;
+  for (const p of paths) {
+    if (typeof p === 'string' && p.length > 0) {
+      try {
+        result[p] = fsSync.existsSync(p);
+      } catch {
+        result[p] = false;
+      }
+    }
+  }
+  return result;
+});
+
+ipcMain.handle(
+  'omara:control-download',
+  (_event, id: string, action: 'pause' | 'resume' | 'cancel') => {
+    const item = activeDownloadItems.get(id);
+    if (!item) return { ok: false };
+    try {
+      if (action === 'pause' && !item.isPaused()) item.pause();
+      else if (action === 'resume' && item.canResume()) item.resume();
+      else if (action === 'cancel') item.cancel();
+      return { ok: true };
+    } catch {
+      return { ok: false };
+    }
+  }
+);
 
 app.whenReady().then(() => {
   app.setName('Omara Private Browser');

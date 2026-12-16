@@ -738,6 +738,7 @@ export default function App() {
   );
 
   const handlePauseDownload = useCallback((id: string) => {
+    void window.omaraDesktop?.controlDownload?.(id, 'pause');
     const active = downloadControllersRef.current.get(id);
     if (active) {
       active.action = 'pause';
@@ -753,12 +754,20 @@ export default function App() {
     (id: string) => {
       const target = downloads.find((d) => d.id === id);
       if (!target || target.source !== 'remote') return;
+      if (target.savePath && window.omaraDesktop?.controlDownload) {
+        void window.omaraDesktop.controlDownload(id, 'resume');
+        setDownloads((prev) =>
+          prev.map((d) => (d.id === id ? { ...d, status: 'downloading' } : d))
+        );
+        return;
+      }
       void runDownloadLoop(id, target.url, !target.resumable);
     },
     [downloads, runDownloadLoop]
   );
 
   const handleCancelDownload = useCallback((id: string) => {
+    void window.omaraDesktop?.controlDownload?.(id, 'cancel');
     const active = downloadControllersRef.current.get(id);
     if (active) {
       active.action = 'cancel';
@@ -777,9 +786,16 @@ export default function App() {
     (id: string) => {
       const target = downloads.find((d) => d.id === id);
       if (!target || target.source !== 'remote') return;
+      if (isDesktopApp && target.url.startsWith('http')) {
+        const ctrl = nativeControllersRef.current.get(activeTabId);
+        if (ctrl) {
+          ctrl.navigate(target.url);
+          return;
+        }
+      }
       void runDownloadLoop(id, target.url, true);
     },
-    [downloads, runDownloadLoop]
+    [activeTabId, downloads, isDesktopApp, runDownloadLoop]
   );
 
   const handleDeleteDownload = useCallback((id: string) => {
@@ -1764,6 +1780,7 @@ export default function App() {
             : evt.state === 'interrupted'
               ? 'failed'
               : 'downloading';
+      let isBrandNew = false;
       setDownloads((prev) => {
         const existing = prev.find((d) => d.id === evt.id);
         const now = Date.now();
@@ -1773,6 +1790,7 @@ export default function App() {
               ? {
                   ...d,
                   status: mappedStatus,
+                  savePath: evt.savePath || d.savePath,
                   receivedBytes: evt.receivedBytes,
                   totalBytes: evt.totalBytes > 0 ? evt.totalBytes : null,
                   updatedAt: now,
@@ -1781,6 +1799,7 @@ export default function App() {
               : d
           );
         }
+        isBrandNew = true;
         return [
           {
             id: evt.id,
@@ -1789,9 +1808,10 @@ export default function App() {
             host,
             mimeType: evt.mimeType,
             status: mappedStatus,
+            savePath: evt.savePath,
             receivedBytes: evt.receivedBytes,
             totalBytes: evt.totalBytes > 0 ? evt.totalBytes : null,
-            resumable: false,
+            resumable: true,
             speedBps: 0,
             createdAt: now,
             updatedAt: now,
@@ -1801,8 +1821,11 @@ export default function App() {
           ...prev,
         ];
       });
+      if (isBrandNew) {
+        setOpenPopover('downloads');
+      }
       if (mappedStatus === 'completed') {
-        showToast(`Saved ${evt.filename} to your Downloads folder.`);
+        showToast(`Downloaded ${evt.filename}`);
       }
     });
     return () => {
@@ -3383,23 +3406,7 @@ export default function App() {
           }
 
           if (ext.id === 'downloads') {
-            const activeDownloads = downloads.filter(
-              (d) => d.status === 'downloading' || d.status === 'queued'
-            ).length;
-            return (
-              <button
-                key={ext.id}
-                type="button"
-                onClick={() => handleOpenExtension('downloads')}
-                title="Omara Download Manager (Ctrl+J)"
-                className="hidden md:inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium omara-chrome-btn transition-colors cursor-pointer whitespace-nowrap"
-              >
-                <Download className="w-3.5 h-3.5 shrink-0" />
-                {activeDownloads > 0 && (
-                  <span className="font-mono tabular-nums text-[11px]">{activeDownloads}</span>
-                )}
-              </button>
-            );
+            return null;
           }
 
           const iconMap: Record<ExtensionId, React.ReactNode> = {
@@ -3429,6 +3436,42 @@ export default function App() {
             </button>
           );
         })}
+
+        {/* Dedicated Always-Visible Downloads Flyout Button (Edge-style) */}
+        {(() => {
+          const activeDownloads = downloads.filter(
+            (d) => d.status === 'downloading' || d.status === 'queued'
+          ).length;
+          return (
+            <button
+              type="button"
+              onClick={() => setOpenPopover((p) => (p === 'downloads' ? null : 'downloads'))}
+              title="Downloads (Ctrl+J)"
+              aria-label="Downloads"
+              aria-expanded={openPopover === 'downloads'}
+              style={
+                openPopover === 'downloads' || activeTab.kind === 'downloads'
+                  ? {
+                      backgroundColor: 'var(--omara-accent-soft)',
+                      color: 'var(--omara-accent-text)',
+                    }
+                  : undefined
+              }
+              className="hidden sm:inline-flex items-center gap-1 p-1.5 rounded-lg omara-chrome-btn transition-colors cursor-pointer"
+            >
+              <Download
+                className={`w-4 h-4 ${
+                  activeDownloads > 0 ? 'text-sky-600 dark:text-sky-400 animate-bounce' : ''
+                }`}
+              />
+              {activeDownloads > 0 && (
+                <span className="font-mono tabular-nums text-[11px] font-semibold text-sky-600 dark:text-sky-400 pr-0.5">
+                  {activeDownloads}
+                </span>
+              )}
+            </button>
+          );
+        })()}
 
         {/* Extensions Menu Button */}
         <button
@@ -3716,6 +3759,10 @@ export default function App() {
             onStartDownload={handleStartDownload}
             onPauseDownload={handlePauseDownload}
             onResumeDownload={handleResumeDownload}
+            onCancelDownload={handleCancelDownload}
+            onRetryDownload={handleRetryDownload}
+            onDeleteDownload={handleDeleteDownload}
+            onClearFinished={handleClearFinishedDownloads}
             onOpenFullManager={() => executeNavigation(activeTab.id, 'omara://downloads')}
             onNotify={showToast}
             onClose={() => setOpenPopover(null)}

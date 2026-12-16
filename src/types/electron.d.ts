@@ -97,6 +97,12 @@ export interface OmaraDesktopBridge {
   openExternal: (url: string) => Promise<void>;
   showItemInFolder: (filePath: string) => Promise<void>;
   openFilePath: (filePath: string) => Promise<string>;
+  openDownloadsFolder: () => Promise<string>;
+  checkFilesExist: (paths: string[]) => Promise<Record<string, boolean>>;
+  controlDownload: (
+    id: string,
+    action: 'pause' | 'resume' | 'cancel'
+  ) => Promise<{ ok: boolean }>;
   onBlockedEvent: (callback: (event: DesktopBlockedEvent) => void) => () => void;
   onOpenUrlInNewTab: (callback: (url: string) => void) => () => void;
   onDownloadEvent: (callback: (event: DesktopDownloadEvent) => void) => () => void;
