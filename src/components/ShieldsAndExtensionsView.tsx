@@ -102,15 +102,18 @@ export function ShieldsPageView({ shields, stats, onUpdateShields }: ShieldsView
     <div className="h-full overflow-y-auto bg-[#f7f7f7] dark:bg-[#1e1e1e]">
       <div className="max-w-4xl mx-auto px-6 py-8">
         <div className="pb-6 border-b border-neutral-200 dark:border-neutral-800">
-          <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-400 text-xs font-semibold">
+          <div className="inline-flex items-center gap-2 text-emerald-700 dark:text-emerald-400 text-xs font-semibold">
             <ShieldCheck className="w-4 h-4" />
-            <span>Built-In Privacy Protection</span>
+            <span>Compiled Rust Shield Core</span>
+            <span className="px-1.5 py-0.5 text-[10px] font-mono rounded-md bg-emerald-600/12 text-emerald-700 dark:text-emerald-300">
+              WebAssembly · Zero-Telemetry
+            </span>
           </div>
           <h1 className="mt-2 text-2xl font-bold tracking-tight text-neutral-900 dark:text-neutral-50">
             Omara Ad Blocker & Privacy
           </h1>
           <p className="mt-1 text-sm text-neutral-600 dark:text-neutral-400">
-            Simple switches to keep ads, pop-ups, and trackers away while you browse.
+            Powered by Omara&apos;s native Rust EasyList &amp; privacy engine to block ads, pop-ups, and trackers before pages load.
           </p>
         </div>
 
@@ -181,11 +184,11 @@ export function ShieldsPageView({ shields, stats, onUpdateShields }: ShieldsView
               value={domainDraft}
               onChange={(e) => setDomainDraft(e.target.value)}
               placeholder="e.g., ads.example.com"
-              className="flex-1 px-3 py-2 text-xs font-mono bg-[#f7f7f7] dark:bg-[#1e1e1e] border border-neutral-200 dark:border-neutral-800 rounded-lg text-neutral-900 dark:text-neutral-100 focus:outline-none focus:border-sky-600"
+              className="flex-1 px-3 py-2 text-xs font-mono bg-[#f7f7f7] dark:bg-[#1e1e1e] border border-neutral-200 dark:border-neutral-800 rounded-lg text-neutral-900 dark:text-neutral-100 focus:outline-none focus:ring-2 focus:ring-[var(--omara-accent)]/40"
             />
             <button
               type="submit"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 rounded-lg cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold omara-btn-primary rounded-lg cursor-pointer whitespace-nowrap"
             >
               <Plus className="w-3.5 h-3.5" />
               <span>Block Site</span>

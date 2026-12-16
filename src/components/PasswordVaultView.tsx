@@ -350,7 +350,7 @@ export default function PasswordVaultView({
               <button
                 type="submit"
                 disabled={authBusy}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold omara-btn-primary disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
               >
                 <Lock className="w-3.5 h-3.5" />
                 <span>{authBusy ? 'Encrypting Vault...' : 'Create Encrypted Vault'}</span>
@@ -379,7 +379,7 @@ export default function PasswordVaultView({
               <button
                 type="submit"
                 disabled={authBusy}
-                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-xs font-semibold omara-btn-primary disabled:opacity-50 rounded-lg transition-colors cursor-pointer"
               >
                 <Unlock className="w-3.5 h-3.5" />
                 <span>{authBusy ? 'Decrypting...' : 'Unlock Vault'}</span>
@@ -513,7 +513,7 @@ export default function PasswordVaultView({
           <button
             type="button"
             onClick={startNewEntry}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 rounded-lg transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold omara-btn-primary rounded-lg transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add Login</span>
@@ -556,7 +556,7 @@ export default function PasswordVaultView({
           <button
             type="submit"
             disabled={keyChangeBusy}
-            className="px-3 py-1.5 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 disabled:opacity-50 rounded-lg cursor-pointer"
+            className="px-3 py-1.5 text-xs font-semibold omara-btn-primary disabled:opacity-50 rounded-lg cursor-pointer"
           >
             {keyChangeBusy ? 'Re-encrypting...' : 'Update Key'}
           </button>
@@ -584,7 +584,7 @@ export default function PasswordVaultView({
             <button
               type="button"
               onClick={() => copyToClipboard(generatedPw, 'gen', 'Generated password')}
-              className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-lg cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-1 px-3 py-2 text-xs font-semibold omara-btn-primary rounded-lg cursor-pointer whitespace-nowrap"
             >
               {copiedKey === 'gen' ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               <span>Copy</span>
@@ -657,7 +657,7 @@ export default function PasswordVaultView({
                   onClick={() => setCategoryFilter(cat)}
                   className={`px-2 py-1 text-[11px] font-medium rounded-md transition-colors cursor-pointer whitespace-nowrap ${
                     categoryFilter === cat
-                      ? 'bg-neutral-900 dark:bg-sky-600 text-white'
+                      ? 'omara-btn-primary'
                       : 'text-neutral-600 dark:text-neutral-400 hover:bg-neutral-100 dark:hover:bg-neutral-800'
                   }`}
                 >
@@ -864,7 +864,7 @@ export default function PasswordVaultView({
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 rounded-lg cursor-pointer"
+                    className="px-4 py-2 text-xs font-semibold omara-btn-primary rounded-lg cursor-pointer"
                   >
                     Encrypt & Save Offline
                   </button>
@@ -885,7 +885,7 @@ export default function PasswordVaultView({
                     <button
                       type="button"
                       onClick={() => onOpenAndAutofill(activeEntry)}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-lg cursor-pointer"
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold omara-btn-primary rounded-lg cursor-pointer"
                     >
                       <ExternalLink className="w-3.5 h-3.5" />
                       <span>Open & Autofill</span>
@@ -1034,7 +1034,7 @@ export default function PasswordVaultView({
                 <button
                   type="button"
                   onClick={startNewEntry}
-                  className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 rounded-lg cursor-pointer"
+                  className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold omara-btn-primary rounded-lg cursor-pointer"
                 >
                   <Plus className="w-3.5 h-3.5" />
                   <span>Add Your First Login</span>

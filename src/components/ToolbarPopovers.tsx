@@ -34,13 +34,10 @@ export function ShieldPopover({
 }: ShieldPopoverProps) {
   return (
     <div
-      className={`omara-popover-enter absolute right-0 ${
-        anchorBottom ? 'bottom-11' : 'top-11'
-      } z-50 w-80 max-w-[calc(100vw-16px)] max-h-[74dvh] overflow-y-auto border rounded-2xl shadow-lg p-4`}
-      style={{
-        backgroundColor: 'var(--omara-toolbar)',
-        borderColor: 'var(--omara-border)',
-      }}
+      onClick={(e) => e.stopPropagation()}
+      className={`${
+        anchorBottom ? 'omara-popover-enter-up bottom-11' : 'omara-popover-enter top-11'
+      } omara-surface-popover absolute right-0 z-50 w-80 max-w-[calc(100vw-16px)] max-h-[74dvh] overflow-y-auto border rounded-2xl p-4`}
     >
       <div
         className="flex items-center justify-between pb-3 border-b"
@@ -56,7 +53,7 @@ export function ShieldPopover({
             Omara Privacy Shield
           </span>
           <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-            100k+ Rules
+            Rust Core
           </span>
         </div>
         <button
@@ -120,7 +117,7 @@ export function ShieldPopover({
 
       <div className="mt-3 space-y-1.5 text-xs">
         {[
-          { key: 'blockAds' as const, label: 'Block All Ads & Banners (100k+ rules)' },
+          { key: 'blockAds' as const, label: 'Block All Ads & Banners (Rust EasyList)' },
           { key: 'blockTrackers' as const, label: 'Stop Hidden Trackers & Beacons' },
           { key: 'blockThirdPartyCookies' as const, label: 'Block 3rd-Party Tracking Cookies', defaultVal: true },
           { key: 'antiFingerprint' as const, label: 'Anti-Fingerprinting Protection', defaultVal: true },
@@ -202,13 +199,10 @@ export function VpnPopover({
 
   return (
     <div
-      className={`omara-popover-enter absolute right-0 ${
-        anchorBottom ? 'bottom-11' : 'top-11'
-      } z-50 w-84 max-w-[calc(100vw-16px)] max-h-[74dvh] overflow-y-auto border rounded-2xl shadow-lg p-4`}
-      style={{
-        backgroundColor: 'var(--omara-toolbar)',
-        borderColor: 'var(--omara-border)',
-      }}
+      onClick={(e) => e.stopPropagation()}
+      className={`${
+        anchorBottom ? 'omara-popover-enter-up bottom-11' : 'omara-popover-enter top-11'
+      } absolute right-0 z-50 w-84 max-w-[calc(100vw-16px)] max-h-[74dvh] overflow-y-auto omara-surface-popover rounded-2xl shadow-xl p-4`}
     >
       <div
         className="flex items-center justify-between pb-3 border-b"
@@ -504,13 +498,9 @@ export function TranslatePopover({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className={`absolute right-0 ${
-        anchorBottom ? 'bottom-11' : 'top-11'
-      } z-50 w-80 max-w-[calc(100vw-16px)] max-h-[74dvh] overflow-y-auto border rounded-2xl shadow-xl`}
-      style={{
-        backgroundColor: 'var(--omara-toolbar)',
-        borderColor: 'var(--omara-border)',
-      }}
+      className={`${
+        anchorBottom ? 'omara-popover-enter-up bottom-11' : 'omara-popover-enter top-11'
+      } absolute right-0 z-50 w-80 max-w-[calc(100vw-16px)] max-h-[74dvh] overflow-y-auto omara-surface-popover rounded-2xl shadow-xl`}
     >
       {/* Header Row */}
       <div className="px-4 pt-3.5 pb-2 flex items-center justify-between gap-2">

@@ -103,7 +103,7 @@ export default function DocStudioView({
           <button
             type="button"
             onClick={onCreateNewDoc}
-            className="mt-4 px-4 py-2 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 rounded-lg cursor-pointer"
+            className="mt-4 px-4 py-2 text-xs font-semibold omara-btn-primary rounded-lg cursor-pointer"
           >
             New Word Document
           </button>
@@ -187,7 +187,7 @@ export default function DocStudioView({
           <button
             type="button"
             onClick={handleExportDocx}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-white bg-sky-700 hover:bg-sky-600 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold omara-btn-primary rounded-lg transition-colors cursor-pointer whitespace-nowrap"
           >
             <Download className="w-3.5 h-3.5" />
             <span>Export .docx</span>

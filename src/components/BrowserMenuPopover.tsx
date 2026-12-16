@@ -101,9 +101,9 @@ export default function BrowserMenuPopover({
       onClick={(e) => e.stopPropagation()}
       role="menu"
       aria-label="Omara browser menu"
-      className={`absolute right-0 ${
-        anchorBottom ? 'bottom-full mb-2' : 'top-full mt-2'
-      } w-72 max-w-[calc(100vw-16px)] max-h-[74dvh] overflow-y-auto bg-white dark:bg-[#2b2b2b] border border-neutral-200 dark:border-[#3d3d3d] rounded-xl shadow-xl z-50 py-1.5 text-xs text-neutral-800 dark:text-neutral-100 select-none`}
+      className={`${
+        anchorBottom ? 'omara-popover-enter-up bottom-full mb-2' : 'omara-popover-enter top-full mt-2'
+      } omara-surface-popover absolute right-0 w-72 max-w-[calc(100vw-16px)] max-h-[74dvh] overflow-y-auto border rounded-2xl z-50 py-1.5 text-xs text-neutral-800 dark:text-neutral-100 select-none`}
     >
       {/* Tabs & Private */}
       <div className="px-1.5 space-y-0.5">

@@ -179,7 +179,7 @@ export default function CustomizeChromePanel({
           color: 'var(--omara-toolbar-text)',
           borderColor: 'var(--omara-border)',
         }}
-        className={`fixed inset-y-0 right-0 z-40 lg:static lg:z-auto w-80 max-w-[92vw] shrink-0 h-full shadow-2xl lg:shadow-none flex flex-col select-none overflow-hidden transition-colors ${
+        className={`omara-drawer-enter-right fixed inset-y-0 right-0 z-40 lg:static lg:z-auto w-80 max-w-[92vw] shrink-0 h-full shadow-2xl lg:shadow-none flex flex-col select-none overflow-hidden transition-colors ${
           framed
             ? 'border-l lg:rounded-[10px] lg:border lg:border-black/12 dark:lg:border-white/12 lg:shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
             : 'border-l'

@@ -162,9 +162,9 @@ export default function PasswordPopover({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className={`absolute right-0 ${
-        anchorBottom ? 'bottom-11' : 'top-11'
-      } z-50 w-84 max-w-[calc(100vw-16px)] max-h-[74dvh] overflow-y-auto bg-white dark:bg-[#2b2b2b] border border-neutral-200 dark:border-[#3d3d3d] rounded-xl shadow-xl p-4`}
+      className={`${
+        anchorBottom ? 'omara-popover-enter-up bottom-11' : 'omara-popover-enter top-11'
+      } omara-surface-popover absolute right-0 z-50 w-84 max-w-[calc(100vw-16px)] max-h-[74dvh] overflow-y-auto border rounded-2xl p-4`}
     >
       {/* Header */}
       <div className="flex items-center justify-between pb-3 border-b border-neutral-200 dark:border-neutral-800">
@@ -228,7 +228,7 @@ export default function PasswordPopover({
           <button
             type="submit"
             disabled={busy}
-            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 disabled:opacity-50 rounded-lg cursor-pointer"
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-semibold omara-btn-primary disabled:opacity-50 rounded-lg cursor-pointer"
           >
             <Unlock className="w-3.5 h-3.5" />
             <span>
@@ -303,7 +303,7 @@ export default function PasswordPopover({
                             onAutofillCurrentPage(entry);
                             onClose();
                           }}
-                          className="px-2.5 py-1 text-[11px] font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-md cursor-pointer shrink-0"
+                          className="px-2.5 py-1 text-[11px] font-semibold omara-btn-primary rounded-md cursor-pointer shrink-0"
                         >
                           Autofill
                         </button>
@@ -390,7 +390,7 @@ export default function PasswordPopover({
               </div>
               <button
                 type="submit"
-                className="w-full py-2 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 rounded-lg cursor-pointer"
+                className="w-full py-2 text-xs font-semibold omara-btn-primary rounded-lg cursor-pointer"
               >
                 Encrypt & Save Login
               </button>
@@ -425,7 +425,7 @@ export default function PasswordPopover({
                 <button
                   type="button"
                   onClick={() => copyText(genPw, 'pop-gen', 'Strong password')}
-                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-lg cursor-pointer"
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 py-1.5 text-xs font-semibold omara-btn-primary rounded-lg cursor-pointer"
                 >
                   {copiedId === 'pop-gen' ? (
                     <Check className="w-3.5 h-3.5" />

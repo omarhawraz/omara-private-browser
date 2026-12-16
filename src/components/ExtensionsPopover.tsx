@@ -80,9 +80,9 @@ export default function ExtensionsPopover({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className={`absolute right-0 ${
-        anchorBottom ? 'bottom-11' : 'top-11'
-      } z-50 w-80 max-w-[calc(100vw-16px)] max-h-[74dvh] flex flex-col bg-white dark:bg-[#2b2b2b] border border-neutral-200 dark:border-[#3d3d3d] rounded-xl shadow-xl overflow-hidden`}
+      className={`${
+        anchorBottom ? 'omara-popover-enter-up bottom-11' : 'omara-popover-enter top-11'
+      } omara-surface-popover absolute right-0 z-50 w-80 max-w-[calc(100vw-16px)] max-h-[74dvh] flex flex-col border rounded-2xl overflow-hidden`}
     >
       {/* Header */}
       <div className="px-4 py-3 border-b border-neutral-200 dark:border-neutral-800 flex items-center justify-between">

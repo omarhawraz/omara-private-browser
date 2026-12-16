@@ -94,9 +94,11 @@ export default function StickyNotesDrawer({
           color: 'var(--omara-toolbar-text)',
           borderColor: 'var(--omara-border)',
         }}
-        className={`fixed inset-y-0 ${
-          side === 'left' ? 'left-0 border-r' : 'right-0 border-l'
-        } z-40 md:static w-80 max-w-[92vw] flex flex-col shrink-0 shadow-2xl md:shadow-none overflow-hidden ${
+        className={`${
+          side === 'left'
+            ? 'omara-drawer-enter-left left-0 border-r'
+            : 'omara-drawer-enter-right right-0 border-l'
+        } fixed inset-y-0 z-40 md:static w-80 max-w-[92vw] flex flex-col shrink-0 shadow-2xl md:shadow-none overflow-hidden ${
           framed
             ? 'md:rounded-[10px] md:border md:border-black/12 dark:md:border-white/12 md:shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
             : ''

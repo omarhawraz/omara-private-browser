@@ -25,9 +25,16 @@ export function initOmaraTapMotion(): void {
       );
       if (!interactive) return;
 
-      // Skip tiny icon buttons under 18px or elements opting out
+      // Skip tiny icon buttons under 18px, toggle switches, or elements opting out
       const rect = interactive.getBoundingClientRect();
-      if (rect.width < 18 || rect.height < 18 || interactive.dataset.noRipple === 'true') return;
+      if (
+        rect.width < 18 ||
+        rect.height < 18 ||
+        interactive.getAttribute('role') === 'switch' ||
+        interactive.dataset.noRipple === 'true'
+      ) {
+        return;
+      }
 
       // Ensure positioning context without breaking fixed/absolute elements
       const computedPos = window.getComputedStyle(interactive).position;

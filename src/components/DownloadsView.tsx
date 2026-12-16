@@ -344,7 +344,7 @@ export default function DownloadsView({
             </div>
             <button
               type="submit"
-              className="px-4 py-2 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              className="px-4 py-2 text-xs font-semibold omara-btn-primary rounded-lg transition-colors cursor-pointer whitespace-nowrap shrink-0"
             >
               Start Download
             </button>
@@ -581,7 +581,7 @@ export default function DownloadsView({
                               type="button"
                               onClick={() => onResumeDownload(item.id)}
                               title="Resume download"
-                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold text-white bg-sky-600 hover:bg-sky-500 rounded-md transition-colors cursor-pointer whitespace-nowrap"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-semibold omara-btn-primary rounded-md transition-colors cursor-pointer whitespace-nowrap"
                             >
                               <Play className="w-3 h-3" />
                               <span>Resume</span>
@@ -903,7 +903,7 @@ export default function DownloadsView({
                     <button
                       type="button"
                       onClick={() => handleSaveToComputer(selectedRecord)}
-                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                      className="flex-1 inline-flex items-center justify-center gap-1.5 px-3.5 py-2 text-xs font-semibold omara-btn-primary rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <Download className="w-3.5 h-3.5" />
                       <span>Save to Computer</span>
@@ -1093,13 +1093,9 @@ export function DownloadPopover({
         e.stopPropagation();
         if (moreMenuOpen) setMoreMenuOpen(false);
       }}
-      style={{
-        backgroundColor: 'var(--omara-ntp-surface)',
-        borderColor: 'var(--omara-border)',
-      }}
-      className={`omara-popover-enter absolute right-0 ${
-        anchorBottom ? 'bottom-11' : 'top-11'
-      } z-50 w-[356px] max-w-[calc(100vw-16px)] max-h-[78dvh] flex flex-col border rounded-2xl shadow-2xl overflow-hidden`}
+      className={`${
+        anchorBottom ? 'omara-popover-enter-up bottom-11' : 'omara-popover-enter top-11'
+      } absolute right-0 z-50 w-[356px] max-w-[calc(100vw-16px)] max-h-[78dvh] flex flex-col omara-surface-popover rounded-2xl shadow-2xl overflow-hidden`}
     >
       {/* Header: Downloads + Folder / Search / More (...) */}
       <div

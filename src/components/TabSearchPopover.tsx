@@ -156,9 +156,9 @@ export default function TabSearchPopover({
       onClick={(e) => e.stopPropagation()}
       role="dialog"
       aria-label="Search open and recent tabs"
-      className={`absolute left-2 ${
-        anchorBottom ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
-      } z-50 w-84 max-w-[calc(100vw-16px)] max-h-[72dvh] flex flex-col bg-white dark:bg-[#2b2b2b] border border-neutral-200 dark:border-[#3d3d3d] rounded-xl shadow-2xl overflow-hidden text-neutral-900 dark:text-neutral-100 select-none`}
+      className={`${
+        anchorBottom ? 'omara-popover-enter-up bottom-full mb-1.5' : 'omara-popover-enter top-full mt-1.5'
+      } omara-surface-popover absolute left-2 z-50 w-84 max-w-[calc(100vw-16px)] max-h-[72dvh] flex flex-col border rounded-2xl overflow-hidden text-neutral-900 dark:text-neutral-100 select-none`}
     >
       {/* Search Input Bar */}
       <div className="p-2.5 border-b border-neutral-200 dark:border-[#3a3a3a] flex items-center gap-2">

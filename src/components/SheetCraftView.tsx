@@ -136,7 +136,7 @@ export default function SheetCraftView({
           <button
             type="button"
             onClick={onCreateNewSpreadsheet}
-            className="mt-4 px-4 py-2 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 rounded-lg cursor-pointer"
+            className="mt-4 px-4 py-2 text-xs font-semibold omara-btn-primary rounded-lg cursor-pointer"
           >
             New Excel Workbook
           </button>

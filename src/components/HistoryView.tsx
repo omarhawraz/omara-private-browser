@@ -436,7 +436,7 @@ export default function HistoryView({
                   <button
                     type="button"
                     onClick={() => onOpenUrl('https://en.wikipedia.org/wiki/Internet_privacy')}
-                    className="px-4 py-2 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                    className="px-4 py-2 text-xs font-semibold omara-btn-primary rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                   >
                     Visit Wikipedia
                   </button>
@@ -462,7 +462,7 @@ export default function HistoryView({
                     setSearchQuery('');
                     setFilter('all');
                   }}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+                  className="px-4 py-2 text-xs font-semibold omara-btn-primary rounded-lg transition-colors cursor-pointer whitespace-nowrap"
                 >
                   Reset Filters
                 </button>
@@ -685,9 +685,9 @@ export function HistoryPopover({
   return (
     <div
       onClick={(e) => e.stopPropagation()}
-      className={`absolute right-0 ${
-        anchorBottom ? 'bottom-11' : 'top-11'
-      } z-50 w-88 max-w-[calc(100vw-16px)] max-h-[74dvh] overflow-y-auto bg-white dark:bg-[#2b2b2b] border border-neutral-200 dark:border-[#3d3d3d] rounded-xl shadow-xl p-4`}
+      className={`${
+        anchorBottom ? 'omara-popover-enter-up bottom-11' : 'omara-popover-enter top-11'
+      } omara-surface-popover absolute right-0 z-50 w-88 max-w-[calc(100vw-16px)] max-h-[74dvh] overflow-y-auto border rounded-2xl p-4`}
     >
       <div className="flex items-center justify-between pb-3 border-b border-neutral-200 dark:border-neutral-800">
         <div className="flex items-center gap-2">
@@ -826,7 +826,7 @@ export function HistoryPopover({
             onOpenFullHistory();
             onClose();
           }}
-          className="px-3 py-1.5 text-xs font-semibold text-white bg-neutral-900 dark:bg-sky-600 hover:bg-neutral-800 dark:hover:bg-sky-500 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+          className="px-3 py-1.5 text-xs font-semibold omara-btn-primary rounded-lg transition-colors cursor-pointer whitespace-nowrap"
         >
           Full History
         </button>

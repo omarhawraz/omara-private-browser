@@ -3945,9 +3945,9 @@ export default function App() {
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-label="Burn browsing data"
-            className={`omara-popover-enter hidden md:block absolute right-0 ${
-              isBottomToolbar ? 'bottom-full mb-2' : 'top-full mt-2'
-            } z-50 w-76 max-w-[calc(100vw-16px)] bg-white dark:bg-[#2b2b2b] border border-neutral-200 dark:border-[#3d3d3d] rounded-xl shadow-xl p-4`}
+            className={`${
+              isBottomToolbar ? 'omara-popover-enter-up bottom-full mb-2' : 'omara-popover-enter top-full mt-2'
+            } hidden md:block absolute right-0 z-50 w-76 max-w-[calc(100vw-16px)] omara-surface-popover rounded-2xl shadow-xl p-4`}
           >
             <div className="flex items-start gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-[#de5833]/12 text-[#de5833] flex items-center justify-center shrink-0">
@@ -5006,7 +5006,7 @@ export default function App() {
             onClick={(e) => e.stopPropagation()}
             role="dialog"
             aria-label="Burn browsing data"
-            className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-50 w-72 max-w-[calc(100vw-24px)] bg-white dark:bg-[#2b2b2b] border border-neutral-200 dark:border-[#3d3d3d] rounded-2xl shadow-2xl p-4"
+            className="omara-popover-enter-up absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-50 w-72 max-w-[calc(100vw-24px)] omara-surface-popover rounded-2xl shadow-2xl p-4"
           >
             <div className="flex items-start gap-2.5">
               <div className="w-8 h-8 rounded-lg bg-[#de5833]/12 text-[#de5833] flex items-center justify-center shrink-0">
