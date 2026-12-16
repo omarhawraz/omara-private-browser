@@ -28,6 +28,8 @@ const omaraDesktopApi = {
     node: process.versions.node,
   },
   getWebviewPreloadPath: (): Promise<string> => ipcRenderer.invoke('omara:get-webview-preload-path'),
+  setTitleBarTheme: (opts: { color: string; symbolColor: string }): Promise<void> =>
+    ipcRenderer.invoke('omara:set-titlebar-theme', opts),
   updateShieldConfig: (config: DesktopShieldConfig): Promise<void> =>
     ipcRenderer.invoke('omara:update-shield-config', config),
   updateVpnConfig: (config: DesktopVpnUpdate): Promise<{ ok: boolean; mode: string }> =>

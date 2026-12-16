@@ -43,6 +43,16 @@
 }
 
 /* Native browser chrome interactive surface helpers */
+.omara-drag-region {
+  -webkit-app-region: drag;
+}
+.omara-no-drag,
+.omara-drag-region button,
+.omara-drag-region input,
+.omara-drag-region a,
+.omara-drag-region [role="button"] {
+  -webkit-app-region: no-drag;
+}
 .omara-chrome-btn:hover {
   background-color: var(--omara-toolbar-hover);
 }

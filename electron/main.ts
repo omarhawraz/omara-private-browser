@@ -228,7 +228,12 @@ function buildAppMenu(): void {
 }
 
 function createMainWindow(): void {
-  const iconPath = path.join(__dirname, '..', 'build', 'icon.png');
+  const iconPath = path.join(
+    __dirname,
+    '..',
+    'build',
+    process.platform === 'win32' ? 'icon.ico' : 'icon.png'
+  );
 
   mainWindow = new BrowserWindow({
     width: 1360,
@@ -236,9 +241,19 @@ function createMainWindow(): void {
     minWidth: 960,
     minHeight: 620,
     title: 'Omara Private Browser',
-    backgroundColor: '#f7f7f7',
+    backgroundColor: '#262019',
     icon: iconPath,
-    autoHideMenuBar: process.platform !== 'darwin',
+    autoHideMenuBar: true,
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+    ...(process.platform === 'darwin'
+      ? { trafficLightPosition: { x: 14, y: 12 } }
+      : {
+          titleBarOverlay: {
+            color: '#efe4d6',
+            symbolColor: '#222222',
+            height: 38,
+          },
+        }),
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
@@ -372,6 +387,26 @@ app.on('web-contents-created', (_event, contents) => {
 
 // IPC Handlers
 ipcMain.handle('omara:get-webview-preload-path', () => getWebviewPreloadFileUrl());
+
+ipcMain.handle(
+  'omara:set-titlebar-theme',
+  (_event, opts: { color?: string; symbolColor?: string }) => {
+    if (!mainWindow || mainWindow.isDestroyed() || process.platform === 'darwin') return;
+    const color = typeof opts?.color === 'string' && /^#[0-9a-fA-F]{6,8}$/.test(opts.color)
+      ? opts.color
+      : '#efe4d6';
+    const symbolColor =
+      typeof opts?.symbolColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(opts.symbolColor)
+        ? opts.symbolColor
+        : '#222222';
+    try {
+      mainWindow.setTitleBarOverlay({ color, symbolColor, height: 38 });
+      mainWindow.setBackgroundColor(color.slice(0, 7));
+    } catch {
+      // Ignore on platforms where titleBarOverlay is unavailable
+    }
+  }
+);
 
 ipcMain.handle('omara:update-shield-config', (_event, nextConfig: DesktopShieldConfig) => {
   shieldConfig = {

@@ -41,6 +41,7 @@ export interface OmaraDesktopBridge {
     node?: string;
   };
   getWebviewPreloadPath: () => Promise<string>;
+  setTitleBarTheme: (opts: { color: string; symbolColor: string }) => Promise<void>;
   updateShieldConfig: (config: DesktopShieldSyncConfig) => Promise<void>;
   updateVpnConfig: (config: {
     connected: boolean;

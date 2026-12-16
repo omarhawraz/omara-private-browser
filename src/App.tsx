@@ -341,11 +341,20 @@ export default function App() {
     saveLocalJson(STORAGE_KEYS.theme, darkMode, ephemeral);
   }, [darkMode, ephemeral]);
 
+  const isMacDesktop = Boolean(isDesktopApp && window.omaraDesktop?.platform === 'darwin');
+
   useEffect(() => {
     const vars = buildThemeCssVars(themePalette);
     const root = document.documentElement;
     Object.entries(vars).forEach(([k, v]) => root.style.setProperty(k, v));
-  }, [themePalette]);
+    if (isDesktopApp && window.omaraDesktop?.setTitleBarTheme) {
+      const topUsesFrame = layout.tabsPosition === 'top';
+      void window.omaraDesktop.setTitleBarTheme({
+        color: topUsesFrame ? themePalette.frame : themePalette.toolbar,
+        symbolColor: topUsesFrame ? themePalette.frameText : themePalette.toolbarText,
+      });
+    }
+  }, [themePalette, isDesktopApp, layout.tabsPosition]);
 
   useEffect(() => {
     saveLocalJson(STORAGE_KEYS.textScale, textScale, ephemeral);
@@ -2453,7 +2462,11 @@ export default function App() {
         borderColor: 'var(--omara-border)',
       }}
       className={`relative hidden md:flex items-end justify-between gap-2 px-2 ${
-        layout.tabsPosition === 'bottom' ? 'pb-1.5 pt-0.5' : 'pt-1.5 pb-0'
+        layout.tabsPosition === 'bottom'
+          ? 'pb-1.5 pt-0.5'
+          : isDesktopApp
+            ? `pt-1.5 pb-0 min-h-[38px] omara-drag-region ${isMacDesktop ? 'pl-[76px]' : 'pr-[140px]'}`
+            : 'pt-1.5 pb-0'
       } select-none shrink-0 transition-colors z-30`}
     >
       <div className="flex items-end gap-0.5 min-w-0 flex-1 overflow-x-auto">
@@ -2510,7 +2523,7 @@ export default function App() {
                         color: 'var(--omara-frame-muted)',
                       }
                 }
-                className={`omara-tab-enter group relative flex items-center gap-2 max-w-[230px] min-w-[110px] flex-1 px-3 ${
+                className={`omara-no-drag omara-tab-enter group relative flex items-center gap-2 max-w-[230px] min-w-[110px] flex-1 px-3 ${
                   layout.density === 'compact' ? 'py-1.5' : 'py-2'
                 } ${
                   isBottomTabs ? 'rounded-b-[10px]' : 'rounded-t-[10px]'
@@ -2736,6 +2749,10 @@ export default function App() {
         borderColor: 'var(--omara-border)',
       }}
       className={`relative flex items-center gap-2 md:gap-2.5 ${toolbarPadClass} ${
+        isDesktopApp && layout.tabsPosition !== 'top' && !isBottomToolbar
+          ? `omara-drag-region ${isMacDesktop ? 'pl-[76px]' : 'pr-[140px]'}`
+          : ''
+      } ${
         isBottomToolbar
           ? hasOuterLayer
             ? ''
