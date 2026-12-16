@@ -11,6 +11,8 @@ export interface NativeWebViewController {
   stop: () => void;
   canGoBack: () => boolean;
   canGoForward: () => boolean;
+  setAudioMuted: (muted: boolean) => void;
+  extractPageText: () => Promise<{ title: string; url: string; text: string } | null>;
 }
 
 interface NativeWebViewProps {
@@ -19,6 +21,7 @@ interface NativeWebViewProps {
   active: boolean;
   ephemeral: boolean;
   textScale: TextScale;
+  isMuted?: boolean;
   preloadUrl?: string;
   onStateChange: (
     tabId: string,
@@ -28,6 +31,7 @@ interface NativeWebViewProps {
       loading?: boolean;
       canGoBack?: boolean;
       canGoForward?: boolean;
+      isAudible?: boolean;
       error?: string | null;
     }
   ) => void;
@@ -40,6 +44,7 @@ export default function NativeWebView({
   active,
   ephemeral,
   textScale,
+  isMuted = false,
   preloadUrl,
   onStateChange,
   onRegisterController,
@@ -62,9 +67,7 @@ export default function NativeWebView({
         const el = webviewRef.current;
         if (!el) return;
         if (isDomReadyRef.current) {
-          void el.loadURL(nextUrl).catch(() => {
-            // Navigation errors surface via did-fail-load
-          });
+          void el.loadURL(nextUrl).catch(() => {});
         } else {
           pendingUrlRef.current = nextUrl;
           el.setAttribute('src', nextUrl);
@@ -107,6 +110,31 @@ export default function NativeWebView({
         const el = webviewRef.current;
         return Boolean(el && isDomReadyRef.current && el.canGoForward());
       },
+      setAudioMuted: (muted: boolean) => {
+        const el = webviewRef.current;
+        if (el && isDomReadyRef.current) {
+          try {
+            el.setAudioMuted(muted);
+          } catch {
+            // ignore
+          }
+        }
+      },
+      extractPageText: async () => {
+        const el = webviewRef.current;
+        if (!el || !isDomReadyRef.current) return null;
+        try {
+          return await el.executeJavaScript<{ title: string; url: string; text: string }>(
+            `(() => ({
+              title: document.title || '',
+              url: location.href || '',
+              text: (document.body?.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 11000)
+            }))()`
+          );
+        } catch {
+          return null;
+        }
+      },
     };
 
     onRegisterController(tabId, controller);
@@ -125,7 +153,18 @@ export default function NativeWebView({
     }
   }, [textScale]);
 
-  // Navigate when parent explicitly updates the tab URL (e.g. bookmark click or address bar submit)
+  // Apply mute state natively to Chromium audio
+  useEffect(() => {
+    const el = webviewRef.current;
+    if (!el || !isDomReadyRef.current) return;
+    try {
+      el.setAudioMuted(Boolean(isMuted));
+    } catch {
+      // Ignore
+    }
+  }, [isMuted]);
+
+  // Navigate when parent explicitly updates the tab URL
   useEffect(() => {
     if (!url || !url.startsWith('http')) return;
     if (url === lastCommittedUrlRef.current) return;
@@ -141,7 +180,7 @@ export default function NativeWebView({
     }
   }, [url]);
 
-  // Wire Chromium webview lifecycle events
+  // Wire Chromium webview lifecycle & audio events
   useEffect(() => {
     const el = webviewRef.current;
     if (!el) return;
@@ -162,6 +201,7 @@ export default function NativeWebView({
       const factor = textScale === 'xlarge' ? 1.24 : textScale === 'large' ? 1.12 : 1.0;
       try {
         el.setZoomFactor(factor);
+        el.setAudioMuted(Boolean(isMuted));
       } catch {
         // Ignore
       }
@@ -205,6 +245,14 @@ export default function NativeWebView({
       }
     };
 
+    const handleMediaStart = () => {
+      onStateChange(tabId, { isAudible: true });
+    };
+
+    const handleMediaPause = () => {
+      onStateChange(tabId, { isAudible: false });
+    };
+
     const handleFailLoad = (event: Event) => {
       const errEvent = event as Event & {
         errorCode?: number;
@@ -212,7 +260,6 @@ export default function NativeWebView({
         validatedURL?: string;
         isMainFrame?: boolean;
       };
-      // Ignore ERR_ABORTED (-3) which happens naturally during fast redirects or blocked ad frames
       if (errEvent.isMainFrame === false || errEvent.errorCode === -3) return;
       const code = errEvent.errorCode ?? -1;
       const desc = errEvent.errorDescription || 'Unable to load this website.';
@@ -227,6 +274,8 @@ export default function NativeWebView({
     el.addEventListener('did-navigate', handleNavigate);
     el.addEventListener('did-navigate-in-page', handleNavigate);
     el.addEventListener('page-title-updated', handleTitleUpdate);
+    el.addEventListener('media-started-playing', handleMediaStart);
+    el.addEventListener('media-paused', handleMediaPause);
     el.addEventListener('did-fail-load', handleFailLoad);
 
     return () => {
@@ -236,9 +285,11 @@ export default function NativeWebView({
       el.removeEventListener('did-navigate', handleNavigate);
       el.removeEventListener('did-navigate-in-page', handleNavigate);
       el.removeEventListener('page-title-updated', handleTitleUpdate);
+      el.removeEventListener('media-started-playing', handleMediaStart);
+      el.removeEventListener('media-paused', handleMediaPause);
       el.removeEventListener('did-fail-load', handleFailLoad);
     };
-  }, [tabId, onStateChange, textScale]);
+  }, [tabId, onStateChange, textScale, isMuted]);
 
   const partition = ephemeral ? 'omara-ephemeral' : 'persist:omara';
 
@@ -259,10 +310,14 @@ export default function NativeWebView({
 
       {loadError && (
         <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#f8f5f1] dark:bg-[#1c1815] p-6">
-          <div className="max-w-md w-full rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#24201c] p-6 shadow-sm space-y-4">
+          <div className="omara-modal-enter max-w-md w-full rounded-2xl border border-stone-200 dark:border-stone-800 bg-white dark:bg-[#24201c] p-6 shadow-sm space-y-4">
             <div className="flex items-center gap-3">
               <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-amber-100 dark:bg-amber-900/40 text-amber-700 dark:text-amber-300">
-                {loadError.code === -20 ? <ShieldCheck className="h-5 w-5" /> : <AlertCircle className="h-5 w-5" />}
+                {loadError.code === -20 ? (
+                  <ShieldCheck className="h-5 w-5" />
+                ) : (
+                  <AlertCircle className="h-5 w-5" />
+                )}
               </div>
               <div>
                 <h2 className="text-base font-semibold text-stone-900 dark:text-stone-100">
@@ -286,7 +341,7 @@ export default function NativeWebView({
                 setLoadError(null);
                 webviewRef.current?.reload();
               }}
-              className="inline-flex items-center gap-2 rounded-xl bg-[#3B2D23] hover:bg-[#4e3b2e] text-white px-4 py-2 text-sm font-medium transition-colors"
+              className="inline-flex items-center gap-2 rounded-xl bg-[#3B2D23] hover:bg-[#4e3b2e] text-white px-4 py-2 text-sm font-medium cursor-pointer"
             >
               <RefreshCw className="h-4 w-4" />
               Try again

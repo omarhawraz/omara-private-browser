@@ -175,6 +175,9 @@ export interface BrowserTab {
   translationError?: string | null;
   nativeCanGoBack?: boolean;
   nativeCanGoForward?: boolean;
+  pinned?: boolean;
+  isAudible?: boolean;
+  isMuted?: boolean;
 }
 
 export interface ShieldConfig {
@@ -186,6 +189,9 @@ export interface ShieldConfig {
   stripUtm: boolean;
   httpsOnly: boolean;
   familySafe: boolean;
+  blockThirdPartyCookies?: boolean;
+  antiFingerprint?: boolean;
+  autoBurnOnExit?: boolean;
   customBlockedDomains: string[];
 }
 
@@ -216,6 +222,7 @@ export interface VpnConfig {
   dnsProvider: 'Quad9 (No-Log)' | 'Mullvad DNS (Ad-Block)' | 'Cloudflare 1.1.1.1';
   webrtcGuard: boolean;
   splitTunnelBypass: string[];
+  customProxyUrl?: string;
 }
 
 export type ExtensionId =

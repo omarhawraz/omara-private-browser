@@ -27,8 +27,26 @@ export interface DesktopShieldSyncConfig {
   stripUtm: boolean;
   httpsOnly: boolean;
   familySafe: boolean;
+  blockThirdPartyCookies?: boolean;
+  antiFingerprint?: boolean;
+  autoBurnOnExit?: boolean;
   customBlockedDomains: string[];
   pausedHosts?: string[];
+}
+
+export interface DesktopUpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl?: string;
+  downloadUrl?: string;
+}
+
+export interface DesktopPrivacyStatus {
+  easyListLoaded: boolean;
+  ruleCount: number;
+  dnsProvider: string;
+  appVersion: string;
 }
 
 export interface OmaraDesktopBridge {
@@ -41,14 +59,17 @@ export interface OmaraDesktopBridge {
     node?: string;
   };
   getWebviewPreloadPath: () => Promise<string>;
+  getPrivacyStatus: () => Promise<DesktopPrivacyStatus>;
   setTitleBarTheme: (opts: { color: string; symbolColor: string }) => Promise<void>;
   updateShieldConfig: (config: DesktopShieldSyncConfig) => Promise<void>;
   updateVpnConfig: (config: {
     connected: boolean;
     proxyUrl?: string;
     webrtcGuard?: boolean;
+    dnsProvider?: string;
   }) => Promise<{ ok: boolean; mode: string }>;
   burnSession: () => Promise<{ ok: boolean }>;
+  checkForUpdates: () => Promise<DesktopUpdateCheckResult>;
   openExternal: (url: string) => Promise<void>;
   showItemInFolder: (filePath: string) => Promise<void>;
   openFilePath: (filePath: string) => Promise<string>;
@@ -73,6 +94,8 @@ export interface ElectronWebViewElement extends HTMLElement {
   goBack: () => void;
   goForward: () => void;
   setZoomFactor: (factor: number) => void;
+  setAudioMuted: (muted: boolean) => void;
+  isAudioMuted: () => boolean;
   executeJavaScript: <T = unknown>(code: string, userGesture?: boolean) => Promise<T>;
 }
 

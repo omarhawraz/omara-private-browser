@@ -5,6 +5,7 @@ export interface DesktopVpnUpdate {
   connected: boolean;
   proxyUrl?: string;
   webrtcGuard?: boolean;
+  dnsProvider?: string;
 }
 
 export interface DesktopDownloadEvent {
@@ -18,6 +19,21 @@ export interface DesktopDownloadEvent {
   state: 'progressing' | 'completed' | 'cancelled' | 'interrupted';
 }
 
+export interface DesktopUpdateCheckResult {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl?: string;
+  downloadUrl?: string;
+}
+
+export interface DesktopPrivacyStatus {
+  easyListLoaded: boolean;
+  ruleCount: number;
+  dnsProvider: string;
+  appVersion: string;
+}
+
 const omaraDesktopApi = {
   isDesktop: true,
   platform: process.platform,
@@ -28,6 +44,8 @@ const omaraDesktopApi = {
     node: process.versions.node,
   },
   getWebviewPreloadPath: (): Promise<string> => ipcRenderer.invoke('omara:get-webview-preload-path'),
+  getPrivacyStatus: (): Promise<DesktopPrivacyStatus> =>
+    ipcRenderer.invoke('omara:get-privacy-status'),
   setTitleBarTheme: (opts: { color: string; symbolColor: string }): Promise<void> =>
     ipcRenderer.invoke('omara:set-titlebar-theme', opts),
   updateShieldConfig: (config: DesktopShieldConfig): Promise<void> =>
@@ -35,6 +53,8 @@ const omaraDesktopApi = {
   updateVpnConfig: (config: DesktopVpnUpdate): Promise<{ ok: boolean; mode: string }> =>
     ipcRenderer.invoke('omara:update-vpn-config', config),
   burnSession: (): Promise<{ ok: boolean }> => ipcRenderer.invoke('omara:burn-session'),
+  checkForUpdates: (): Promise<DesktopUpdateCheckResult> =>
+    ipcRenderer.invoke('omara:check-for-updates'),
   openExternal: (url: string): Promise<void> => ipcRenderer.invoke('omara:open-external', url),
   showItemInFolder: (filePath: string): Promise<void> =>
     ipcRenderer.invoke('omara:show-item-in-folder', filePath),

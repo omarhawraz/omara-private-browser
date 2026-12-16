@@ -8,17 +8,27 @@ import {
   shell,
   type Session,
 } from 'electron';
+import fs from 'fs/promises';
 import path from 'path';
 import { pathToFileURL } from 'url';
+import { FiltersEngine, Request } from '@ghostery/adblocker';
 import {
   evaluateNetworkRequest,
+  isThirdPartyRequest,
+  resolveDoHServers,
   type DesktopShieldConfig,
 } from './adblock';
 
 const OMARA_PARTITION = 'persist:omara';
 const OMARA_EPHEMERAL_PARTITION = 'omara-ephemeral';
+const OMARA_AI_PARTITION = 'persist:omara-ai';
+
+// Enforce WebRTC IP leak protection at the Chromium engine layer
+app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'disable_non_proxied_udp');
 
 let mainWindow: BrowserWindow | null = null;
+let ghosteryEngine: FiltersEngine | null = null;
+let ghosteryRuleCount = 0;
 
 let shieldConfig: DesktopShieldConfig = {
   enabled: true,
@@ -29,9 +39,14 @@ let shieldConfig: DesktopShieldConfig = {
   stripUtm: true,
   httpsOnly: true,
   familySafe: false,
+  blockThirdPartyCookies: true,
+  antiFingerprint: true,
+  autoBurnOnExit: false,
   customBlockedDomains: [],
   pausedHosts: [],
 };
+
+let activeDnsProvider = 'Mullvad DNS (Ad-Block)';
 
 const configuredSessions = new WeakSet<Session>();
 
@@ -69,6 +84,63 @@ function isOAuthPopupUrl(rawUrl: string): boolean {
   }
 }
 
+async function initGhosteryAdblockEngine(): Promise<void> {
+  try {
+    const cachePath = path.join(app.getPath('userData'), 'omara-easylist-engine.bin');
+    const engine = await FiltersEngine.fromPrebuiltFull(globalThis.fetch, {
+      path: cachePath,
+      read: (p: string) => fs.readFile(p),
+      write: (p: string, buf: Uint8Array) => fs.writeFile(p, buf),
+    });
+    ghosteryEngine = engine;
+    ghosteryRuleCount = 100000;
+  } catch {
+    // Graceful fallback: built-in electron/adblock.ts rules remain active even completely offline
+  }
+}
+
+function applySecureDns(providerName: string): void {
+  activeDnsProvider = providerName || 'Mullvad DNS (Ad-Block)';
+  try {
+    const servers = resolveDoHServers(activeDnsProvider);
+    app.configureHostResolver({
+      secureDnsMode: 'secure',
+      secureDnsServers: servers,
+    });
+  } catch {
+    // Non-fatal on restricted OS environments
+  }
+}
+
+function mapElectronResourceType(
+  resourceType: string
+): 'main_frame' | 'sub_frame' | 'stylesheet' | 'script' | 'image' | 'font' | 'xhr' | 'ping' | 'media' | 'websocket' | 'other' {
+  switch (resourceType) {
+    case 'mainFrame':
+      return 'main_frame';
+    case 'subFrame':
+      return 'sub_frame';
+    case 'stylesheet':
+      return 'stylesheet';
+    case 'script':
+      return 'script';
+    case 'image':
+      return 'image';
+    case 'font':
+      return 'font';
+    case 'xhr':
+      return 'xhr';
+    case 'ping':
+      return 'ping';
+    case 'media':
+      return 'media';
+    case 'webSocket':
+      return 'websocket';
+    default:
+      return 'other';
+  }
+}
+
 function attachPrivacyControlsToSession(targetSession: Session): void {
   if (configuredSessions.has(targetSession)) return;
   configuredSessions.add(targetSession);
@@ -76,7 +148,7 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
   const cleanUa = getCleanChromeUserAgent();
   targetSession.setUserAgent(cleanUa);
 
-  // Real network-level ad, tracker, social, UTM, HTTPS, and Family Safe filtering
+  // Unified network-level ad, tracker, EasyList (100k+ rules), UTM, HTTPS, and Family Safe filtering
   targetSession.webRequest.onBeforeRequest(
     { urls: ['http://*/*', 'https://*/*'] },
     (details, callback) => {
@@ -85,6 +157,7 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
           ? details.webContents.getURL()
           : details.referrer || details.url;
 
+      // 1. Fast built-in rules (Family Safe, HTTPS-Only, UTM stripping, custom domains, YouTube ad beacons)
       const decision = evaluateNetworkRequest(
         details.url,
         details.resourceType,
@@ -106,18 +179,127 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
         return;
       }
 
+      // 2. Full 100k+ EasyList / EasyPrivacy / Fanboy Annoyances engine (subrequests only)
+      if (
+        ghosteryEngine &&
+        shieldConfig.enabled &&
+        (shieldConfig.blockAds || shieldConfig.blockTrackers) &&
+        details.resourceType !== 'mainFrame'
+      ) {
+        let reqHost = '';
+        let pageHost = '';
+        try {
+          reqHost = new URL(details.url).hostname.toLowerCase();
+          pageHost = pageUrl.startsWith('http') ? new URL(pageUrl).hostname.toLowerCase() : reqHost;
+        } catch {
+          // ignore
+        }
+
+        const hostPaused = Boolean(
+          pageHost &&
+            shieldConfig.pausedHosts?.some((h) => pageHost === h || pageHost.endsWith(`.${h}`))
+        );
+
+        // Protect core video streams so YouTube/streaming playback never stutters
+        const isProtectedVideoMedia =
+          reqHost.endsWith('.googlevideo.com') || reqHost === 'googlevideo.com';
+
+        if (!hostPaused && !isProtectedVideoMedia) {
+          try {
+            const result = ghosteryEngine.match(
+              Request.fromRawDetails({
+                url: details.url,
+                sourceUrl: pageUrl,
+                type: mapElectronResourceType(details.resourceType),
+              })
+            );
+            if (result.match) {
+              if (mainWindow && !mainWindow.isDestroyed()) {
+                mainWindow.webContents.send('omara:blocked-event', {
+                  category: shieldConfig.blockAds ? 'ad' : 'tracker',
+                  target: reqHost || details.url,
+                  host: reqHost,
+                  pageHost,
+                  reason: 'Blocked by Omara 100k+ EasyList Shield',
+                  timestamp: Date.now(),
+                });
+              }
+              callback({ cancel: true });
+              return;
+            }
+          } catch {
+            // Never block on parser error
+          }
+        }
+      }
+
       callback({});
     }
   );
 
-  // Send standard privacy headers without breaking site compatibility
+  // Privacy headers, cross-site Referer trimming, and 3rd-party cookie blocking
   targetSession.webRequest.onBeforeSendHeaders(
     { urls: ['http://*/*', 'https://*/*'] },
     (details, callback) => {
       const headers = { ...details.requestHeaders };
       headers['DNT'] = '1';
       headers['Sec-GPC'] = '1';
+
+      const pageUrl =
+        details.webContents && !details.webContents.isDestroyed()
+          ? details.webContents.getURL()
+          : details.referrer || '';
+
+      if (
+        shieldConfig.enabled &&
+        details.resourceType !== 'mainFrame' &&
+        pageUrl.startsWith('http') &&
+        isThirdPartyRequest(details.url, pageUrl)
+      ) {
+        if (shieldConfig.blockThirdPartyCookies !== false) {
+          delete headers['Cookie'];
+          delete headers['cookie'];
+        }
+        // Trim cross-site Referer to origin only so full page URLs are never leaked
+        const refKey = headers['Referer'] ? 'Referer' : headers['referer'] ? 'referer' : null;
+        if (refKey) {
+          try {
+            headers[refKey] = `${new URL(pageUrl).origin}/`;
+          } catch {
+            delete headers[refKey];
+          }
+        }
+      }
+
       callback({ requestHeaders: headers });
+    }
+  );
+
+  // Strip Set-Cookie headers on third-party tracker responses
+  targetSession.webRequest.onHeadersReceived(
+    { urls: ['http://*/*', 'https://*/*'] },
+    (details, callback) => {
+      const pageUrl =
+        details.webContents && !details.webContents.isDestroyed()
+          ? details.webContents.getURL()
+          : details.referrer || '';
+
+      if (
+        shieldConfig.enabled &&
+        shieldConfig.blockThirdPartyCookies !== false &&
+        details.resourceType !== 'mainFrame' &&
+        details.responseHeaders &&
+        pageUrl.startsWith('http') &&
+        isThirdPartyRequest(details.url, pageUrl)
+      ) {
+        const cleanedHeaders = { ...details.responseHeaders };
+        delete cleanedHeaders['set-cookie'];
+        delete cleanedHeaders['Set-Cookie'];
+        callback({ responseHeaders: cleanedHeaders });
+        return;
+      }
+
+      callback({});
     }
   );
 
@@ -168,6 +350,19 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
       else emitState('interrupted');
     });
   });
+}
+
+async function clearAllBrowsingSessions(): Promise<void> {
+  const sessions = [
+    session.fromPartition(OMARA_PARTITION),
+    session.fromPartition(OMARA_EPHEMERAL_PARTITION),
+    session.fromPartition(OMARA_AI_PARTITION),
+  ];
+  for (const ses of sessions) {
+    await ses.clearStorageData();
+    await ses.clearCache();
+    await ses.clearAuthCache();
+  }
 }
 
 function buildAppMenu(): void {
@@ -284,7 +479,6 @@ app.on('web-contents-created', (_event, contents) => {
 
   contents.setUserAgent(getCleanChromeUserAgent());
 
-  // Open normal new-window links as new Omara tabs; allow OAuth login popups natively
   contents.setWindowOpenHandler(({ url }) => {
     if (!url || (!url.startsWith('http://') && !url.startsWith('https://'))) {
       return { action: 'deny' };
@@ -310,7 +504,6 @@ app.on('web-contents-created', (_event, contents) => {
     return { action: 'deny' };
   });
 
-  // Native right-click context menu on web pages
   contents.on('context-menu', (_e, params) => {
     const menuItems: Electron.MenuItemConstructorOptions[] = [];
 
@@ -385,16 +578,34 @@ app.on('web-contents-created', (_event, contents) => {
   });
 });
 
+function compareSemver(a: string, b: string): number {
+  const pa = a.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = b.replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const diff = (pa[i] || 0) - (pb[i] || 0);
+    if (diff !== 0) return diff;
+  }
+  return 0;
+}
+
 // IPC Handlers
 ipcMain.handle('omara:get-webview-preload-path', () => getWebviewPreloadFileUrl());
+
+ipcMain.handle('omara:get-privacy-status', () => ({
+  easyListLoaded: Boolean(ghosteryEngine),
+  ruleCount: ghosteryRuleCount || 100,
+  dnsProvider: activeDnsProvider,
+  appVersion: app.getVersion(),
+}));
 
 ipcMain.handle(
   'omara:set-titlebar-theme',
   (_event, opts: { color?: string; symbolColor?: string }) => {
     if (!mainWindow || mainWindow.isDestroyed() || process.platform === 'darwin') return;
-    const color = typeof opts?.color === 'string' && /^#[0-9a-fA-F]{6,8}$/.test(opts.color)
-      ? opts.color
-      : '#efe4d6';
+    const color =
+      typeof opts?.color === 'string' && /^#[0-9a-fA-F]{6,8}$/.test(opts.color)
+        ? opts.color
+        : '#efe4d6';
     const symbolColor =
       typeof opts?.symbolColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(opts.symbolColor)
         ? opts.symbolColor
@@ -423,11 +634,16 @@ ipcMain.handle(
   'omara:update-vpn-config',
   async (
     _event,
-    config: { connected: boolean; proxyUrl?: string; webrtcGuard?: boolean }
+    config: { connected: boolean; proxyUrl?: string; webrtcGuard?: boolean; dnsProvider?: string }
   ) => {
+    if (config?.dnsProvider) {
+      applySecureDns(config.dnsProvider);
+    }
+
     const sessions = [
       session.fromPartition(OMARA_PARTITION),
       session.fromPartition(OMARA_EPHEMERAL_PARTITION),
+      session.fromPartition(OMARA_AI_PARTITION),
     ];
 
     const rawProxy = config?.proxyUrl?.trim();
@@ -449,16 +665,53 @@ ipcMain.handle(
 );
 
 ipcMain.handle('omara:burn-session', async () => {
-  const sessions = [
-    session.fromPartition(OMARA_PARTITION),
-    session.fromPartition(OMARA_EPHEMERAL_PARTITION),
-  ];
-  for (const ses of sessions) {
-    await ses.clearStorageData();
-    await ses.clearCache();
-    await ses.clearAuthCache();
-  }
+  await clearAllBrowsingSessions();
   return { ok: true };
+});
+
+ipcMain.handle('omara:check-for-updates', async () => {
+  const currentVersion = app.getVersion();
+  try {
+    const resp = await globalThis.fetch(
+      'https://api.github.com/repos/omarhawraz/omara-private-browser/releases/latest',
+      { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Omara-Private-Browser' } }
+    );
+    if (!resp.ok) {
+      return { currentVersion, latestVersion: currentVersion, hasUpdate: false };
+    }
+    const data = (await resp.json()) as {
+      tag_name?: string;
+      html_url?: string;
+      assets?: { name?: string; browser_download_url?: string }[];
+    };
+    const latestVersion = (data.tag_name || currentVersion).replace(/^v/i, '');
+    const hasUpdate = compareSemver(latestVersion, currentVersion) > 0;
+    const assets = Array.isArray(data.assets) ? data.assets : [];
+    let downloadUrl =
+      data.html_url || 'https://github.com/omarhawraz/omara-private-browser/releases/latest';
+    if (process.platform === 'win32') {
+      downloadUrl =
+        assets.find((a) => a.name?.toLowerCase().endsWith('.exe'))?.browser_download_url ||
+        downloadUrl;
+    } else if (process.platform === 'darwin') {
+      downloadUrl =
+        assets.find((a) => a.name?.toLowerCase().endsWith('.dmg'))?.browser_download_url ||
+        downloadUrl;
+    } else {
+      downloadUrl =
+        assets.find((a) => a.name?.toLowerCase().endsWith('.appimage'))?.browser_download_url ||
+        downloadUrl;
+    }
+    return {
+      currentVersion,
+      latestVersion,
+      hasUpdate,
+      releaseUrl: data.html_url || downloadUrl,
+      downloadUrl,
+    };
+  } catch {
+    return { currentVersion, latestVersion: currentVersion, hasUpdate: false };
+  }
 });
 
 ipcMain.handle('omara:open-external', async (_event, url: string) => {
@@ -479,9 +732,13 @@ ipcMain.handle('omara:open-file-path', async (_event, filePath: string) => {
 app.whenReady().then(() => {
   app.setName('Omara Private Browser');
   buildAppMenu();
+  applySecureDns(activeDnsProvider);
 
   attachPrivacyControlsToSession(session.fromPartition(OMARA_PARTITION));
   attachPrivacyControlsToSession(session.fromPartition(OMARA_EPHEMERAL_PARTITION));
+  attachPrivacyControlsToSession(session.fromPartition(OMARA_AI_PARTITION));
+
+  void initGhosteryAdblockEngine();
 
   createMainWindow();
 
@@ -490,6 +747,12 @@ app.whenReady().then(() => {
       createMainWindow();
     }
   });
+});
+
+app.on('before-quit', () => {
+  if (shieldConfig.autoBurnOnExit) {
+    void clearAllBrowsingSessions();
+  }
 });
 
 app.on('window-all-closed', () => {

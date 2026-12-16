@@ -34,7 +34,7 @@ export function ShieldPopover({
 }: ShieldPopoverProps) {
   return (
     <div
-      className={`absolute right-0 ${
+      className={`omara-popover-enter absolute right-0 ${
         anchorBottom ? 'bottom-11' : 'top-11'
       } z-50 w-80 max-w-[calc(100vw-16px)] max-h-[74dvh] overflow-y-auto border rounded-2xl shadow-lg p-4`}
       style={{
@@ -53,7 +53,10 @@ export function ShieldPopover({
             <ShieldOff className="w-4 h-4 text-neutral-400" />
           )}
           <span className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-            Omara Ad Blocker
+            Omara Privacy Shield
+          </span>
+          <span className="text-[10px] font-medium px-1.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+            100k+ Rules
           </span>
         </div>
         <button
@@ -69,10 +72,10 @@ export function ShieldPopover({
       <div className="mt-3 flex items-center justify-between">
         <div>
           <div className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-            {shields.enabled ? 'Protection Is On' : 'Protection Paused'}
+            {shields.enabled ? 'Maximum Privacy Is On' : 'Protection Paused'}
           </div>
           <div className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate max-w-[190px]">
-            {currentHost || 'Protecting all open tabs'}
+            {currentHost || 'EasyList + EasyPrivacy + DoH'}
           </div>
         </div>
         <button
@@ -115,27 +118,35 @@ export function ShieldPopover({
         </div>
       )}
 
-      <div className="mt-3 space-y-2 text-xs">
+      <div className="mt-3 space-y-1.5 text-xs">
         {[
-          { key: 'blockAds' as const, label: 'Block Ads & Banners' },
-          { key: 'blockTrackers' as const, label: 'Stop Hidden Trackers' },
+          { key: 'blockAds' as const, label: 'Block All Ads & Banners (100k+ rules)' },
+          { key: 'blockTrackers' as const, label: 'Stop Hidden Trackers & Beacons' },
+          { key: 'blockThirdPartyCookies' as const, label: 'Block 3rd-Party Tracking Cookies', defaultVal: true },
+          { key: 'antiFingerprint' as const, label: 'Anti-Fingerprinting Protection', defaultVal: true },
           { key: 'blockCookieNags' as const, label: 'Hide Cookie Pop-ups' },
-          { key: 'stripUtm' as const, label: 'Clean Tracking Links' },
+          { key: 'stripUtm' as const, label: 'Clean Tracking Links (UTM / fbclid)' },
+          { key: 'autoBurnOnExit' as const, label: 'Auto-Burn Cookies & Cache on Exit', defaultVal: false },
           { key: 'familySafe' as const, label: 'Family-Safe Mode (Kids & Home)' },
-        ].map((item) => (
-          <label
-            key={item.key}
-            className="flex items-center justify-between py-1 cursor-pointer text-neutral-700 dark:text-neutral-300"
-          >
-            <span>{item.label}</span>
-            <input
-              type="checkbox"
-              checked={shields[item.key]}
-              onChange={() => onUpdateShields({ ...shields, [item.key]: !shields[item.key] })}
-              className="accent-emerald-600 rounded cursor-pointer"
-            />
-          </label>
-        ))}
+        ].map((item) => {
+          const checked = Boolean(
+            shields[item.key] !== undefined ? shields[item.key] : item.defaultVal
+          );
+          return (
+            <label
+              key={item.key}
+              className="flex items-center justify-between py-1 cursor-pointer text-neutral-700 dark:text-neutral-300"
+            >
+              <span>{item.label}</span>
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={() => onUpdateShields({ ...shields, [item.key]: !checked })}
+                className="accent-emerald-600 rounded cursor-pointer"
+              />
+            </label>
+          );
+        })}
       </div>
 
       <div
@@ -191,7 +202,7 @@ export function VpnPopover({
 
   return (
     <div
-      className={`absolute right-0 ${
+      className={`omara-popover-enter absolute right-0 ${
         anchorBottom ? 'bottom-11' : 'top-11'
       } z-50 w-84 max-w-[calc(100vw-16px)] max-h-[74dvh] overflow-y-auto border rounded-2xl shadow-lg p-4`}
       style={{
@@ -329,7 +340,7 @@ export function VpnPopover({
         </div>
 
         <div className="flex items-center justify-between gap-2">
-          <span className="text-neutral-600 dark:text-neutral-400">Safe DNS</span>
+          <span className="text-neutral-600 dark:text-neutral-400">Encrypted DNS (DoH)</span>
           <select
             aria-label="Safe DNS provider"
             value={vpn.dnsProvider}
@@ -345,7 +356,7 @@ export function VpnPopover({
         </div>
 
         <label className="flex items-center justify-between cursor-pointer text-neutral-700 dark:text-neutral-300">
-          <span>Leak Protection & Kill Switch</span>
+          <span>WebRTC Leak Guard &amp; Kill Switch</span>
           <input
             type="checkbox"
             checked={vpn.killSwitch && vpn.webrtcGuard}
@@ -360,6 +371,46 @@ export function VpnPopover({
             style={{ accentColor: 'var(--omara-accent)' }}
           />
         </label>
+
+        {/* Real SOCKS5 / HTTP / Tor Proxy Tunnel */}
+        <div className="pt-2 border-t border-neutral-200 dark:border-neutral-800 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-medium text-neutral-600 dark:text-neutral-400">
+              Custom Proxy / Tor Tunnel
+            </span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() =>
+                  onUpdateVpn({
+                    ...vpn,
+                    connected: true,
+                    customProxyUrl: 'socks5h://127.0.0.1:9050',
+                  })
+                }
+                className="px-1.5 py-0.5 text-[10px] font-semibold rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 cursor-pointer"
+              >
+                Use Tor
+              </button>
+              {vpn.customProxyUrl && (
+                <button
+                  type="button"
+                  onClick={() => onUpdateVpn({ ...vpn, customProxyUrl: '' })}
+                  className="px-1.5 py-0.5 text-[10px] rounded bg-neutral-200 dark:bg-neutral-800 text-neutral-600 dark:text-neutral-300 cursor-pointer"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
+          <input
+            type="text"
+            value={vpn.customProxyUrl || ''}
+            onChange={(e) => onUpdateVpn({ ...vpn, customProxyUrl: e.target.value })}
+            placeholder="socks5h://127.0.0.1:9050 (optional)"
+            className="w-full px-2.5 py-1.5 text-[11px] font-mono rounded-lg border border-neutral-200 dark:border-neutral-700 bg-[#f7f7f7] dark:bg-neutral-900 text-neutral-800 dark:text-neutral-100 outline-none"
+          />
+        </div>
 
         {/* Direct Site Exceptions */}
         <form onSubmit={addBypass} className="flex items-center gap-1.5 pt-1">

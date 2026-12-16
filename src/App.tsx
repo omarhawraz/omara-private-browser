@@ -20,6 +20,7 @@ import {
   Moon,
   MoreVertical,
   Palette,
+  Pin,
   Plus,
   Puzzle,
   RotateCw,
@@ -32,6 +33,8 @@ import {
   Star,
   StickyNote,
   Sun,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -119,7 +122,10 @@ import BrowserMenuPopover from './components/BrowserMenuPopover';
 import OmaraLogo from './components/OmaraLogo';
 import TabSearchPopover from './components/TabSearchPopover';
 import AiSidePanel, { BUILT_IN_AI_PROVIDERS } from './components/AiSidePanel';
+import CommandPalette from './components/CommandPalette';
 import { buildThemeCssVars, resolveBrowserTheme } from './utils/browserTheme';
+import { parseBookmarksHtml } from './utils/bookmarkImport';
+import type { DesktopUpdateCheckResult } from './types/electron';
 
 function resolveInternalKind(url: string): BrowserTab['kind'] {
   if (url === 'omara://newtab') return 'newtab';
@@ -259,11 +265,14 @@ export default function App() {
   const [showCustomizePanel, setShowCustomizePanel] = useState<boolean>(false);
   const [showAiPanel, setShowAiPanel] = useState<boolean>(false);
   const [selectedAiProvider, setSelectedAiProvider] = useState<string>(() =>
-    loadLocalJson<string>(STORAGE_KEYS.aiProvider, 'gemini')
+    loadLocalJson<string>(STORAGE_KEYS.aiProvider, 'duckai')
   );
   const [customAiProviders, setCustomAiProviders] = useState<CustomAiProvider[]>(() =>
     loadLocalJson<CustomAiProvider[]>(STORAGE_KEYS.customAiProviders, [])
   );
+  const [showCommandPalette, setShowCommandPalette] = useState<boolean>(false);
+  const [updateInfo, setUpdateInfo] = useState<DesktopUpdateCheckResult | null>(null);
+  const bookmarkImportInputRef = useRef<HTMLInputElement>(null);
   const [showNotesDrawer, setShowNotesDrawer] = useState<boolean>(false);
   const [showMobileTabs, setShowMobileTabs] = useState<boolean>(false);
   const [mobileTabQuery, setMobileTabQuery] = useState<string>('');
@@ -1716,8 +1725,36 @@ export default function App() {
     void window.omaraDesktop.updateVpnConfig({
       connected: vpn.connected,
       webrtcGuard: vpn.webrtcGuard,
+      dnsProvider: vpn.dnsProvider,
+      proxyUrl: vpn.customProxyUrl,
     });
-  }, [isDesktopApp, vpn.connected, vpn.webrtcGuard]);
+  }, [isDesktopApp, vpn.connected, vpn.webrtcGuard, vpn.dnsProvider, vpn.customProxyUrl]);
+
+  const handleCheckForUpdates = useCallback(
+    async (manual = false) => {
+      if (!isDesktopApp || !window.omaraDesktop?.checkForUpdates) {
+        if (manual) showToast('Auto-updates are available in the Omara desktop app.');
+        return;
+      }
+      const result = await window.omaraDesktop.checkForUpdates();
+      if (result.hasUpdate) {
+        setUpdateInfo(result);
+        if (manual) showToast(`Omara v${result.latestVersion} is ready to download!`);
+      } else if (manual) {
+        showToast(`You're up to date (Omara v${result.currentVersion}).`);
+      }
+    },
+    [isDesktopApp, showToast]
+  );
+
+  // Silent startup check for a newer GitHub Release in desktop mode
+  useEffect(() => {
+    if (!isDesktopApp) return;
+    const timer = window.setTimeout(() => {
+      void handleCheckForUpdates(false);
+    }, 4500);
+    return () => window.clearTimeout(timer);
+  }, [isDesktopApp, handleCheckForUpdates]);
 
   const handleNativeWebViewStateChange = useCallback(
     (
@@ -1728,6 +1765,7 @@ export default function App() {
         loading?: boolean;
         canGoBack?: boolean;
         canGoForward?: boolean;
+        isAudible?: boolean;
         error?: string | null;
       }
     ) => {
@@ -1752,10 +1790,71 @@ export default function App() {
         loading: patch.loading ?? t.loading,
         nativeCanGoBack: patch.canGoBack ?? t.nativeCanGoBack,
         nativeCanGoForward: patch.canGoForward ?? t.nativeCanGoForward,
+        isAudible: patch.isAudible !== undefined ? patch.isAudible : t.isAudible,
         error: patch.error !== undefined ? patch.error : t.error,
       }));
     },
     [recordHistoryVisit, updateTab]
+  );
+
+  const handleTogglePinTab = useCallback(
+    (tabId: string) => {
+      setTabs((prev) => {
+        const updated = prev.map((t) => (t.id === tabId ? { ...t, pinned: !t.pinned } : t));
+        return [...updated.filter((t) => t.pinned), ...updated.filter((t) => !t.pinned)];
+      });
+    },
+    []
+  );
+
+  const handleToggleMuteTab = useCallback(
+    (tabId: string) => {
+      setTabs((prev) =>
+        prev.map((t) => {
+          if (t.id !== tabId) return t;
+          const nextMuted = !t.isMuted;
+          nativeControllersRef.current.get(tabId)?.setAudioMuted(nextMuted);
+          showToast(nextMuted ? `Muted "${t.title}"` : `Unmuted "${t.title}"`);
+          return { ...t, isMuted: nextMuted };
+        })
+      );
+    },
+    [showToast]
+  );
+
+  const handleExtractActivePageText = useCallback(async () => {
+    if (!activeTab) return null;
+    const ctrl = nativeControllersRef.current.get(activeTab.id);
+    if (ctrl) {
+      return ctrl.extractPageText();
+    }
+    return null;
+  }, [activeTab]);
+
+  const handleImportBookmarksFile = useCallback(
+    async (file: File) => {
+      try {
+        const text = await file.text();
+        const parsed = parseBookmarksHtml(text);
+        if (parsed.length === 0) {
+          showToast('No bookmarks found in that HTML file.');
+          return;
+        }
+        setBookmarks((prev) => {
+          const existingUrls = new Set(prev.map((b) => b.url));
+          const added = parsed.filter((b) => !existingUrls.has(b.url));
+          showToast(
+            added.length > 0
+              ? `Imported ${added.length} bookmark${added.length === 1 ? '' : 's'} into Omara!`
+              : 'All bookmarks from that file are already saved.'
+          );
+          return [...prev, ...added];
+        });
+      } catch {
+        showToast('Could not read that bookmarks file.');
+      }
+    },
+    [showToast]
   );
 
   const closeTab = useCallback(
@@ -1814,7 +1913,10 @@ export default function App() {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey)) return;
       const key = e.key.toLowerCase();
-      if (key === 'l') {
+      if (key === 'k') {
+        e.preventDefault();
+        setShowCommandPalette((v) => !v);
+      } else if (key === 'l') {
         e.preventDefault();
         omniboxRef.current?.focus();
         omniboxRef.current?.select();
@@ -2513,6 +2615,8 @@ export default function App() {
             <React.Fragment key={tab.id}>
               <div
                 onClick={() => switchToTab(tab.id)}
+                onDoubleClick={() => handleTogglePinTab(tab.id)}
+                title={tab.pinned ? `${tab.title} (Pinned — double-click to unpin)` : tab.title}
                 style={
                   isActive
                     ? {
@@ -2523,7 +2627,11 @@ export default function App() {
                         color: 'var(--omara-frame-muted)',
                       }
                 }
-                className={`omara-no-drag omara-tab-enter group relative flex items-center gap-2 max-w-[230px] min-w-[110px] flex-1 px-3 ${
+                className={`omara-no-drag omara-tap-target omara-tab-enter group relative flex items-center gap-1.5 ${
+                  tab.pinned
+                    ? 'max-w-[132px] min-w-[74px] shrink-0 px-2.5'
+                    : 'max-w-[230px] min-w-[110px] flex-1 px-3'
+                } ${
                   layout.density === 'compact' ? 'py-1.5' : 'py-2'
                 } ${
                   isBottomTabs ? 'rounded-b-[10px]' : 'rounded-t-[10px]'
@@ -2537,21 +2645,64 @@ export default function App() {
               >
                 {renderTabIcon(tab.kind)}
                 <span className="truncate flex-1">{tab.title}</span>
+
+                {(tab.isAudible || tab.isMuted) && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleToggleMuteTab(tab.id);
+                    }}
+                    title={tab.isMuted ? 'Unmute tab audio' : 'Mute tab audio'}
+                    aria-label={tab.isMuted ? `Unmute ${tab.title}` : `Mute ${tab.title}`}
+                    className={`p-0.5 rounded-md cursor-pointer omara-chrome-btn shrink-0 ${
+                      tab.isMuted
+                        ? 'text-red-500'
+                        : 'text-emerald-600 dark:text-emerald-400'
+                    }`}
+                  >
+                    {tab.isMuted ? (
+                      <VolumeX className="w-3 h-3" />
+                    ) : (
+                      <Volume2 className="w-3 h-3" />
+                    )}
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    closeTab(tab.id);
+                    handleTogglePinTab(tab.id);
                   }}
-                  aria-label={`Close ${tab.title}`}
-                  className={`p-0.5 rounded-md transition-opacity cursor-pointer omara-chrome-btn ${
-                    isActive
-                      ? 'opacity-65 hover:opacity-100'
-                      : 'opacity-0 group-hover:opacity-75 hover:opacity-100'
+                  title={tab.pinned ? 'Unpin tab' : 'Pin tab'}
+                  aria-label={tab.pinned ? `Unpin ${tab.title}` : `Pin ${tab.title}`}
+                  className={`p-0.5 rounded-md transition-opacity cursor-pointer omara-chrome-btn shrink-0 ${
+                    tab.pinned
+                      ? 'text-amber-600 dark:text-amber-400 opacity-90'
+                      : 'opacity-0 group-hover:opacity-65 hover:opacity-100'
                   }`}
                 >
-                  <X className="w-3 h-3" />
+                  <Pin className="w-2.5 h-2.5" />
                 </button>
+
+                {!tab.pinned && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      closeTab(tab.id);
+                    }}
+                    aria-label={`Close ${tab.title}`}
+                    className={`p-0.5 rounded-md transition-opacity cursor-pointer omara-chrome-btn shrink-0 ${
+                      isActive
+                        ? 'opacity-65 hover:opacity-100'
+                        : 'opacity-0 group-hover:opacity-75 hover:opacity-100'
+                    }`}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
               </div>
               {showDivider && (
                 <span
@@ -2576,8 +2727,29 @@ export default function App() {
         </button>
       </div>
 
-      {/* Quiet right corner: Private Mode indicator when active */}
+      {/* Quiet right corner: Update available & Private Mode indicator */}
       <div className="flex items-center gap-1.5 shrink-0 pb-1">
+        {updateInfo?.hasUpdate && (
+          <button
+            type="button"
+            onClick={() => {
+              const target =
+                updateInfo.downloadUrl ||
+                updateInfo.releaseUrl ||
+                'https://github.com/omarhawraz/omara-private-browser/releases/latest';
+              if (window.omaraDesktop?.openExternal) {
+                void window.omaraDesktop.openExternal(target);
+              } else {
+                openInNewTab(target);
+              }
+            }}
+            title={`Download Omara v${updateInfo.latestVersion}`}
+            className="omara-popover-enter inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer shadow-xs"
+          >
+            <Download className="w-3 h-3" />
+            <span>Update v{updateInfo.latestVersion}</span>
+          </button>
+        )}
         {ephemeral && (
           <button
             type="button"
@@ -3465,6 +3637,7 @@ export default function App() {
               active={tab.id === activeTab.id && activeTab.kind === 'web'}
               ephemeral={ephemeral}
               textScale={textScale}
+              isMuted={tab.isMuted}
               preloadUrl={webviewPreloadUrl}
               onStateChange={handleNativeWebViewStateChange}
               onRegisterController={registerNativeController}
@@ -3993,6 +4166,7 @@ export default function App() {
               }
               onOpenUrlInTab={(url) => openInNewTab(url)}
               onSaveToWord={handleSaveAiToWord}
+              onExtractActivePageText={handleExtractActivePageText}
               onNotify={showToast}
               onClose={() => setShowAiPanel(false)}
             />
@@ -4007,9 +4181,49 @@ export default function App() {
       {layout.toolbarPosition === 'bottom' && addressToolbar}
       {layout.tabsPosition === 'bottom' && horizontalTabStrip}
 
+      {/* Hidden HTML Bookmark Importer Input (Chrome / Edge / Brave / Firefox / Safari) */}
+      <input
+        ref={bookmarkImportInputRef}
+        type="file"
+        accept=".html,.htm"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) void handleImportBookmarksFile(file);
+          e.target.value = '';
+        }}
+      />
+
+      {/* Spotlight-style Ctrl+K Command Palette */}
+      <CommandPalette
+        open={showCommandPalette}
+        tabs={tabs}
+        activeTab={activeTab}
+        bookmarks={bookmarks}
+        history={historyEntries}
+        files={files}
+        darkMode={darkMode}
+        familySafe={shields.familySafe}
+        onClose={() => setShowCommandPalette(false)}
+        onSwitchTab={switchToTab}
+        onNavigate={(input) => executeNavigation(activeTab.id, input)}
+        onTogglePinActiveTab={() => handleTogglePinTab(activeTab.id)}
+        onToggleMuteActiveTab={() => handleToggleMuteTab(activeTab.id)}
+        onToggleDarkMode={() => setDarkMode((d) => !d)}
+        onToggleAiPanel={() => setShowAiPanel((v) => !v)}
+        onToggleFamilySafe={() =>
+          setShields((s) => ({ ...s, familySafe: !s.familySafe }))
+        }
+        onBurnSession={handleClearSession}
+        onNewSpreadsheet={createNewSpreadsheet}
+        onNewWordDoc={() => createNewWordDoc()}
+        onImportBookmarks={() => bookmarkImportInputRef.current?.click()}
+        onCheckForUpdates={() => void handleCheckForUpdates(true)}
+      />
+
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed bottom-16 md:bottom-5 right-4 left-4 md:left-auto z-50 px-4 py-2.5 rounded-lg bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-950 text-xs font-medium shadow-lg text-center md:text-left">
+        <div className="omara-toast-enter fixed bottom-16 md:bottom-5 right-4 left-4 md:left-auto z-50 px-4 py-2.5 rounded-xl bg-neutral-900 dark:bg-neutral-100 text-white dark:text-neutral-950 text-xs font-medium shadow-lg text-center md:text-left">
           {toast}
         </div>
       )}

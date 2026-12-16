@@ -1,15 +1,19 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUp,
+  Bot,
   Check,
-  ChevronDown,
   Copy,
+  Cpu,
   ExternalLink,
   FileText,
   Globe,
-  MessageSquarePlus,
+  KeyRound,
   Plus,
+  RefreshCw,
   RotateCw,
+  Settings2,
+  ShieldCheck,
   Sparkles,
   Square,
   Trash2,
@@ -21,76 +25,137 @@ export interface BuiltInAiProvider {
   id: string;
   name: string;
   subtitle: string;
-  mode: 'native-gemini' | 'web';
+  badge: string;
+  accentBg: string;
+  accentText: string;
+  mode: 'assistant' | 'web';
   url?: string;
   shortMark: string;
 }
 
 export const BUILT_IN_AI_PROVIDERS: BuiltInAiProvider[] = [
   {
-    id: 'gemini',
-    name: 'Gemini',
-    subtitle: 'Built-in · Reads open page · Instant',
-    mode: 'native-gemini',
-    shortMark: 'Ge',
-  },
-  {
-    id: 'copilot',
-    name: 'Copilot',
-    subtitle: 'copilot.microsoft.com',
-    mode: 'web',
-    url: 'https://copilot.microsoft.com',
-    shortMark: 'Co',
-  },
-  {
-    id: 'claude',
-    name: 'Claude',
-    subtitle: 'claude.ai',
-    mode: 'web',
-    url: 'https://claude.ai',
-    shortMark: 'Cl',
-  },
-  {
-    id: 'chatgpt',
-    name: 'ChatGPT',
-    subtitle: 'chatgpt.com',
-    mode: 'web',
-    url: 'https://chatgpt.com',
-    shortMark: 'GP',
-  },
-  {
-    id: 'perplexity',
-    name: 'Perplexity',
-    subtitle: 'perplexity.ai',
-    mode: 'web',
-    url: 'https://www.perplexity.ai',
-    shortMark: 'Px',
-  },
-  {
     id: 'duckai',
     name: 'Duck.ai',
-    subtitle: 'duck.ai · Private AI chat',
+    subtitle: 'Zero-login private AI (GPT, Claude, Llama)',
+    badge: 'Private',
+    accentBg: 'bg-emerald-500/15',
+    accentText: 'text-emerald-700 dark:text-emerald-300',
     mode: 'web',
     url: 'https://duck.ai',
     shortMark: 'Du',
   },
   {
-    id: 'grok',
-    name: 'Grok',
-    subtitle: 'grok.com',
+    id: 'assistant',
+    name: 'Page AI',
+    subtitle: 'Reads open tab · Local Ollama or API key',
+    badge: 'On-Page',
+    accentBg: 'bg-amber-500/15',
+    accentText: 'text-amber-700 dark:text-amber-300',
+    mode: 'assistant',
+    shortMark: 'AI',
+  },
+  {
+    id: 'gemini',
+    name: 'Gemini',
+    subtitle: 'gemini.google.com',
+    badge: 'Web',
+    accentBg: 'bg-sky-500/15',
+    accentText: 'text-sky-700 dark:text-sky-300',
     mode: 'web',
-    url: 'https://grok.com',
-    shortMark: 'Gr',
+    url: 'https://gemini.google.com',
+    shortMark: 'Ge',
+  },
+  {
+    id: 'chatgpt',
+    name: 'ChatGPT',
+    subtitle: 'chatgpt.com',
+    badge: 'Web',
+    accentBg: 'bg-teal-500/15',
+    accentText: 'text-teal-700 dark:text-teal-300',
+    mode: 'web',
+    url: 'https://chatgpt.com',
+    shortMark: 'GP',
+  },
+  {
+    id: 'claude',
+    name: 'Claude',
+    subtitle: 'claude.ai',
+    badge: 'Web',
+    accentBg: 'bg-orange-500/15',
+    accentText: 'text-orange-700 dark:text-orange-300',
+    mode: 'web',
+    url: 'https://claude.ai',
+    shortMark: 'Cl',
+  },
+  {
+    id: 'perplexity',
+    name: 'Perplexity',
+    subtitle: 'perplexity.ai',
+    badge: 'Search',
+    accentBg: 'bg-cyan-500/15',
+    accentText: 'text-cyan-700 dark:text-cyan-300',
+    mode: 'web',
+    url: 'https://www.perplexity.ai',
+    shortMark: 'Px',
   },
   {
     id: 'deepseek',
     name: 'DeepSeek',
     subtitle: 'chat.deepseek.com',
+    badge: 'Web',
+    accentBg: 'bg-indigo-500/15',
+    accentText: 'text-indigo-700 dark:text-indigo-300',
     mode: 'web',
     url: 'https://chat.deepseek.com',
     shortMark: 'DS',
   },
 ];
+
+type AssistantEngineMode = 'ollama' | 'gemini-key' | 'openai-key' | 'server';
+
+interface LocalAiSettings {
+  engine: AssistantEngineMode;
+  ollamaUrl: string;
+  ollamaModel: string;
+  geminiApiKey: string;
+  geminiModel: string;
+  openaiBaseUrl: string;
+  openaiApiKey: string;
+  openaiModel: string;
+}
+
+const DEFAULT_AI_SETTINGS: LocalAiSettings = {
+  engine: 'ollama',
+  ollamaUrl: 'http://localhost:11434',
+  ollamaModel: 'llama3.2',
+  geminiApiKey: '',
+  geminiModel: 'gemini-2.5-flash',
+  openaiBaseUrl: 'https://api.openai.com/v1',
+  openaiApiKey: '',
+  openaiModel: 'gpt-4o-mini',
+};
+
+const AI_SETTINGS_STORAGE_KEY = 'omara_local_ai_settings_v2';
+const AI_WIDTH_STORAGE_KEY = 'omara_ai_panel_width_v1';
+
+function loadAiSettings(): LocalAiSettings {
+  try {
+    const raw = localStorage.getItem(AI_SETTINGS_STORAGE_KEY);
+    if (!raw) return DEFAULT_AI_SETTINGS;
+    return { ...DEFAULT_AI_SETTINGS, ...(JSON.parse(raw) as Partial<LocalAiSettings>) };
+  } catch {
+    return DEFAULT_AI_SETTINGS;
+  }
+}
+
+function saveAiSettings(settings: LocalAiSettings): void {
+  try {
+    localStorage.setItem(AI_SETTINGS_STORAGE_KEY, JSON.stringify(settings));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface AiSidePanelProps {
   selectedProviderId: string;
@@ -104,23 +169,21 @@ interface AiSidePanelProps {
   onRemoveCustomProvider: (id: string) => void;
   onOpenUrlInTab: (url: string) => void;
   onSaveToWord: (title: string, content: string) => void;
+  onExtractActivePageText?: () => Promise<{ title: string; url: string; text: string } | null>;
   onNotify: (message: string) => void;
   onClose: () => void;
 }
 
-function buildPageExcerpt(webData: WebPageData | null): string {
+function buildFallbackPageExcerpt(webData: WebPageData | null): string {
   if (!webData) return '';
   const parts: string[] = [];
   if (webData.description) parts.push(webData.description);
   for (const blk of webData.blocks) {
-    if (parts.join('\n').length > 10_500) break;
-    if (blk.text) {
-      parts.push(blk.text);
-    } else if (blk.items && blk.items.length > 0) {
-      parts.push(blk.items.map((item) => `- ${item}`).join('\n'));
-    }
+    if (parts.join('\n').length > 9_000) break;
+    if (blk.text) parts.push(blk.text);
+    else if (blk.items?.length) parts.push(blk.items.map((i) => `- ${i}`).join('\n'));
   }
-  return parts.join('\n\n').slice(0, 11_500);
+  return parts.join('\n\n').slice(0, 9_500);
 }
 
 function renderInlineFormatting(text: string): React.ReactNode {
@@ -138,7 +201,7 @@ function renderInlineFormatting(text: string): React.ReactNode {
         <code
           key={idx}
           style={{ backgroundColor: 'var(--omara-omnibox)' }}
-          className="px-1 py-0.5 rounded font-mono text-[11px]"
+          className="px-1.5 py-0.5 rounded font-mono text-[11px]"
         >
           {segment.slice(1, -1)}
         </code>
@@ -182,7 +245,7 @@ function FormattedAssistantText({ content }: { content: string }) {
       elements.push(
         <div
           key={`h-${idx}`}
-          className="font-semibold text-neutral-900 dark:text-neutral-50 mt-2 mb-1 text-[13px]"
+          className="font-semibold text-neutral-900 dark:text-neutral-50 mt-2.5 mb-1 text-[13px]"
         >
           {renderInlineFormatting(trimmed.replace(/^#{1,3}\s+/, ''))}
         </div>
@@ -212,10 +275,27 @@ export default function AiSidePanel({
   onRemoveCustomProvider,
   onOpenUrlInTab,
   onSaveToWord,
+  onExtractActivePageText,
   onNotify,
   onClose,
 }: AiSidePanelProps) {
-  const [showProviderMenu, setShowProviderMenu] = useState(false);
+  const isDesktopApp = Boolean(typeof window !== 'undefined' && window.omaraDesktop?.isDesktop);
+
+  const [panelWidth, setPanelWidth] = useState<number>(() => {
+    try {
+      const saved = Number(localStorage.getItem(AI_WIDTH_STORAGE_KEY));
+      return saved >= 340 && saved <= 680 ? saved : 420;
+    } catch {
+      return 420;
+    }
+  });
+  const [resizing, setResizing] = useState(false);
+
+  const [aiSettings, setAiSettings] = useState<LocalAiSettings>(() => loadAiSettings());
+  const [showEngineSettings, setShowEngineSettings] = useState(false);
+  const [ollamaModels, setOllamaModels] = useState<string[]>([]);
+  const [checkingOllama, setCheckingOllama] = useState(false);
+
   const [showAddCustom, setShowAddCustom] = useState(false);
   const [customName, setCustomName] = useState('');
   const [customUrl, setCustomUrl] = useState('');
@@ -226,11 +306,13 @@ export default function AiSidePanel({
   const [usePageContext, setUsePageContext] = useState(true);
   const [streaming, setStreaming] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [iframeKey, setIframeKey] = useState(0);
+  const [reloadNonce, setReloadNonce] = useState<Record<string, number>>({});
+  const [mountedWebProviders, setMountedWebProviders] = useState<string[]>(() =>
+    selectedProviderId && selectedProviderId !== 'assistant' ? [selectedProviderId] : ['duckai']
+  );
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const allProviders = useMemo<BuiltInAiProvider[]>(() => {
     const customMapped: BuiltInAiProvider[] = customProviders.map((cp) => {
@@ -244,6 +326,9 @@ export default function AiSidePanel({
         id: cp.id,
         name: cp.name,
         subtitle: hostSubtitle,
+        badge: 'Custom',
+        accentBg: 'bg-stone-500/15',
+        accentText: 'text-stone-700 dark:text-stone-300',
         mode: 'web',
         url: cp.url,
         shortMark: cp.name.slice(0, 2).toUpperCase(),
@@ -252,22 +337,94 @@ export default function AiSidePanel({
     return [...BUILT_IN_AI_PROVIDERS, ...customMapped];
   }, [customProviders]);
 
-  const activeProvider = useMemo(
-    () => allProviders.find((p) => p.id === selectedProviderId) || BUILT_IN_AI_PROVIDERS[0],
-    [allProviders, selectedProviderId]
-  );
+  const activeProvider = useMemo(() => {
+    const found = allProviders.find((p) => p.id === selectedProviderId);
+    if (found) return found;
+    return isDesktopApp ? BUILT_IN_AI_PROVIDERS[0] : BUILT_IN_AI_PROVIDERS[1];
+  }, [allProviders, selectedProviderId, isDesktopApp]);
 
-  const hasWebPage = Boolean(activeWebData && activeTabUrl.startsWith('http'));
+  useEffect(() => {
+    if (activeProvider.mode === 'web') {
+      setMountedWebProviders((prev) =>
+        prev.includes(activeProvider.id) ? prev : [...prev, activeProvider.id]
+      );
+    }
+  }, [activeProvider.id, activeProvider.mode]);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, streaming]);
 
   useEffect(() => {
-    return () => {
-      abortRef.current?.abort();
-    };
+    return () => abortRef.current?.abort();
   }, []);
+
+  // Drag-to-resize panel width smoothly
+  const startResize = useCallback(
+    (e: React.MouseEvent) => {
+      e.preventDefault();
+      setResizing(true);
+      const startX = e.clientX;
+      const startWidth = panelWidth;
+
+      const onMove = (moveEvent: MouseEvent) => {
+        const delta = startX - moveEvent.clientX;
+        const next = Math.min(680, Math.max(340, startWidth + delta));
+        setPanelWidth(next);
+      };
+
+      const onUp = () => {
+        setResizing(false);
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        setPanelWidth((curr) => {
+          try {
+            localStorage.setItem(AI_WIDTH_STORAGE_KEY, String(curr));
+          } catch {
+            // ignore
+          }
+          return curr;
+        });
+      };
+
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+    },
+    [panelWidth]
+  );
+
+  const updateAiSettings = (patch: Partial<LocalAiSettings>) => {
+    setAiSettings((prev) => {
+      const next = { ...prev, ...patch };
+      saveAiSettings(next);
+      return next;
+    });
+  };
+
+  const detectOllamaModels = async () => {
+    setCheckingOllama(true);
+    try {
+      const base = aiSettings.ollamaUrl.replace(/\/+$/, '');
+      const resp = await fetch(`${base}/api/tags`);
+      if (!resp.ok) throw new Error('Ollama not reachable');
+      const data = (await resp.json()) as { models?: { name: string }[] };
+      const names = (data.models || []).map((m) => m.name);
+      setOllamaModels(names);
+      if (names.length > 0 && !names.includes(aiSettings.ollamaModel)) {
+        updateAiSettings({ ollamaModel: names[0] });
+      }
+      onNotify(
+        names.length > 0
+          ? `Found ${names.length} local Ollama model(s).`
+          : 'Ollama is running, but no models are installed yet.'
+      );
+    } catch {
+      setOllamaModels([]);
+      onNotify('Could not reach local Ollama at ' + aiSettings.ollamaUrl);
+    } finally {
+      setCheckingOllama(false);
+    }
+  };
 
   const stopStreaming = () => {
     abortRef.current?.abort();
@@ -286,587 +443,771 @@ export default function AiSidePanel({
       createdAt: Date.now(),
     };
     const assistantId = `a-${Date.now() + 1}`;
-    const assistantPlaceholder: AiChatMessage = {
+    const placeholder: AiChatMessage = {
       id: assistantId,
       role: 'assistant',
       content: '',
-      createdAt: Date.now() + 1,
+      createdAt: Date.now(),
     };
 
-    const conversationToSend = [...messages.filter((m) => !m.error), userMsg].map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
-
-    setMessages((prev) => [...prev, userMsg, assistantPlaceholder]);
+    const historyForModel = [...messages, userMsg].slice(-8);
+    setMessages((prev) => [...prev, userMsg, placeholder]);
     if (!promptOverride) setDraft('');
     setStreaming(true);
 
     const controller = new AbortController();
     abortRef.current = controller;
 
+    // Extract live page text from the open Chromium webview (or fallback webData)
+    let pageContextBlock = '';
+    if (usePageContext && activeTabUrl.startsWith('http')) {
+      try {
+        const livePage = onExtractActivePageText ? await onExtractActivePageText() : null;
+        if (livePage && livePage.text) {
+          pageContextBlock = `Currently open webpage:\nTitle: ${livePage.title}\nURL: ${livePage.url}\n\nContent excerpt:\n${livePage.text.slice(0, 10_000)}`;
+        } else if (activeWebData) {
+          pageContextBlock = `Currently open webpage:\nTitle: ${activeTabTitle}\nURL: ${activeTabUrl}\n\nContent excerpt:\n${buildFallbackPageExcerpt(activeWebData)}`;
+        }
+      } catch {
+        // Proceed without page context if extraction fails
+      }
+    }
+
+    const systemPrompt =
+      'You are Omara Page AI, a calm, concise, privacy-first browser assistant. Answer clearly in plain language with short headings or bullet points when helpful.' +
+      (pageContextBlock ? `\n\n${pageContextBlock}` : '');
+
+    const setAssistantContent = (content: string, error = false) => {
+      setMessages((prev) =>
+        prev.map((m) => (m.id === assistantId ? { ...m, content, error } : m))
+      );
+    };
+
     try {
-      const pageContext =
-        usePageContext && hasWebPage && activeWebData
-          ? {
-              title: activeWebData.title || activeTabTitle,
-              url: activeWebData.finalUrl || activeTabUrl,
-              excerpt: buildPageExcerpt(activeWebData),
-            }
-          : null;
+      if (aiSettings.engine === 'ollama') {
+        const base = aiSettings.ollamaUrl.replace(/\/+$/, '');
+        const resp = await fetch(`${base}/api/chat`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: aiSettings.ollamaModel || 'llama3.2',
+            stream: true,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              ...historyForModel.map((m) => ({ role: m.role, content: m.content })),
+            ],
+          }),
+        });
 
-      const resp = await fetch('/api/ai/chat/stream', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        signal: controller.signal,
-        body: JSON.stringify({
-          messages: conversationToSend,
-          pageContext,
-        }),
-      });
-
-      if (!resp.ok) {
-        let errText = 'Could not reach Gemini right now. Please try again.';
-        try {
-          const payload = (await resp.json()) as { error?: string };
-          if (payload?.error) errText = payload.error;
-        } catch {
-          // keep generic
-        }
-        throw new Error(errText);
-      }
-
-      const reader = resp.body?.getReader();
-      if (!reader) {
-        throw new Error('Streaming response unavailable.');
-      }
-
-      const decoder = new TextDecoder();
-      let accumulated = '';
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        if (controller.signal.aborted) {
-          reader.cancel().catch(() => undefined);
-          break;
-        }
-        if (value) {
-          accumulated += decoder.decode(value, { stream: true });
-          const errorMarker = '[OMARA_AI_ERROR]';
-          const errIdx = accumulated.indexOf(errorMarker);
-          if (errIdx !== -1) {
-            const errMessage = accumulated.slice(errIdx + errorMarker.length).trim();
-            throw new Error(errMessage || 'Gemini could not complete this response.');
-          }
-          const latest = accumulated;
-          setMessages((prev) =>
-            prev.map((m) => (m.id === assistantId ? { ...m, content: latest } : m))
+        if (!resp.ok || !resp.body) {
+          throw new Error(
+            `Local Ollama wasn't found at ${base}. Start Ollama on your computer, switch to Duck.ai (free & zero-login), or add your own Gemini/OpenAI API key in settings.`
           );
         }
-      }
 
-      accumulated += decoder.decode();
-      if (!accumulated.trim() && !controller.signal.aborted) {
-        throw new Error('Gemini returned an empty reply. Please try again.');
-      }
-      if (accumulated.trim()) {
-        setMessages((prev) =>
-          prev.map((m) => (m.id === assistantId ? { ...m, content: accumulated.trim() } : m))
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let acc = '';
+        let buffer = '';
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n');
+          buffer = lines.pop() || '';
+          for (const line of lines) {
+            if (!line.trim()) continue;
+            try {
+              const parsed = JSON.parse(line) as { message?: { content?: string } };
+              if (parsed.message?.content) {
+                acc += parsed.message.content;
+                setAssistantContent(acc);
+              }
+            } catch {
+              // ignore partial line
+            }
+          }
+        }
+        if (!acc) setAssistantContent('No response received from Ollama.', true);
+      } else if (aiSettings.engine === 'gemini-key') {
+        const key = aiSettings.geminiApiKey.trim();
+        if (!key) {
+          throw new Error(
+            'Add your Gemini API key in the Page AI settings (gear icon above), or switch to Duck.ai for instant zero-login private chat.'
+          );
+        }
+        const model = aiSettings.geminiModel.trim() || 'gemini-2.5-flash';
+        const resp = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+            model
+          )}:generateContent?key=${encodeURIComponent(key)}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            signal: controller.signal,
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents: historyForModel.map((m) => ({
+                role: m.role === 'assistant' ? 'model' : 'user',
+                parts: [{ text: m.content }],
+              })),
+            }),
+          }
         );
+        const payload = (await resp.json()) as {
+          error?: { message?: string };
+          candidates?: { content?: { parts?: { text?: string }[] } }[];
+        };
+        if (!resp.ok || payload.error) {
+          throw new Error(payload.error?.message || 'Gemini API request failed.');
+        }
+        const reply =
+          payload.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') ||
+          'No response returned.';
+        setAssistantContent(reply);
+      } else if (aiSettings.engine === 'openai-key') {
+        const key = aiSettings.openaiApiKey.trim();
+        if (!key) {
+          throw new Error(
+            'Add your OpenAI-compatible API key in Page AI settings, or switch to Duck.ai for instant zero-login chat.'
+          );
+        }
+        const base = aiSettings.openaiBaseUrl.replace(/\/+$/, '');
+        const resp = await fetch(`${base}/chat/completions`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${key}`,
+          },
+          signal: controller.signal,
+          body: JSON.stringify({
+            model: aiSettings.openaiModel || 'gpt-4o-mini',
+            messages: [
+              { role: 'system', content: systemPrompt },
+              ...historyForModel.map((m) => ({ role: m.role, content: m.content })),
+            ],
+          }),
+        });
+        const payload = (await resp.json()) as {
+          error?: { message?: string };
+          choices?: { message?: { content?: string } }[];
+        };
+        if (!resp.ok || payload.error) {
+          throw new Error(payload.error?.message || 'OpenAI-compatible request failed.');
+        }
+        const reply = payload.choices?.[0]?.message?.content || 'No response returned.';
+        setAssistantContent(reply);
+      } else {
+        // Fallback for local Express dev mode
+        const resp = await fetch('/api/ai/chat/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
+          body: JSON.stringify({
+            messages: historyForModel.map((m) => ({ role: m.role, content: m.content })),
+            pageContext: pageContextBlock
+              ? { title: activeTabTitle, url: activeTabUrl, content: pageContextBlock }
+              : undefined,
+          }),
+        });
+        if (!resp.ok || !resp.body) {
+          throw new Error('Local server AI endpoint is unavailable. Use Local Ollama, your own API key, or Duck.ai.');
+        }
+        const reader = resp.body.getReader();
+        const decoder = new TextDecoder();
+        let acc = '';
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          acc += decoder.decode(value, { stream: true });
+          setAssistantContent(acc);
+        }
       }
     } catch (err) {
-      if (controller.signal.aborted) return;
-      const errMsg =
-        err instanceof Error ? err.message : 'Something went wrong reaching Gemini.';
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === assistantId ? { ...m, content: errMsg, error: true } : m
-        )
-      );
-    } finally {
-      if (abortRef.current === controller) {
-        abortRef.current = null;
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        setAssistantContent('Stopped.');
+      } else {
+        setAssistantContent(
+          err instanceof Error ? err.message : 'Unable to reach AI engine.',
+          true
+        );
       }
+    } finally {
+      abortRef.current = null;
       setStreaming(false);
-    }
-  };
-
-  const handleCopy = async (id: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopiedId(id);
-      setTimeout(() => setCopiedId((curr) => (curr === id ? null : curr)), 1600);
-    } catch {
-      onNotify('Could not copy to clipboard.');
     }
   };
 
   const handleAddCustomSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    const cleanName = customName.trim().slice(0, 32);
-    const rawUrl = customUrl.trim();
-    if (!cleanName) {
-      setCustomFormError('Enter a name for this AI (e.g., Mistral, Poe, Kimi).');
+    const name = customName.trim();
+    let url = customUrl.trim();
+    if (!name) {
+      setCustomFormError('Please enter a name for this AI tool.');
       return;
     }
-    const normalized = /^https?:\/\//i.test(rawUrl) ? rawUrl : `https://${rawUrl}`;
-    let parsed: URL;
+    if (!url) {
+      setCustomFormError('Please enter a website address.');
+      return;
+    }
+    if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
     try {
-      parsed = new URL(normalized);
-      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-        throw new Error('Invalid protocol');
-      }
+      new URL(url);
     } catch {
-      setCustomFormError('Enter a valid web address (e.g., chat.mistral.ai).');
+      setCustomFormError('That does not look like a valid web address.');
       return;
     }
-
-    const newProvider: CustomAiProvider = {
-      id: `custom-ai-${Date.now()}`,
-      name: cleanName,
-      url: parsed.toString(),
-    };
-    onAddCustomProvider(newProvider);
-    onSelectProvider(newProvider.id);
+    const id = `custom-${Date.now()}`;
+    onAddCustomProvider({ id, name, url });
+    onSelectProvider(id);
     setCustomName('');
     setCustomUrl('');
     setCustomFormError(null);
     setShowAddCustom(false);
-    setShowProviderMenu(false);
-    onNotify(`Added ${cleanName} to AI Side Panel`);
   };
 
-  const quickPrompts = hasWebPage
-    ? [
-        'Summarize this page clearly',
-        'List the key takeaways',
-        'Explain this in simple terms',
-        'Draft clean study notes',
-      ]
-    : [
-        'Help me research a topic',
-        'Draft a clear, polite email',
-        'Explain a complex concept simply',
-        'Compare two options side by side',
-      ];
+  const isWebPageOpen = activeTabUrl.startsWith('http');
 
   return (
-    <>
+    <aside
+      aria-label="Omara AI Studio Side Panel"
+      style={{
+        width: `${panelWidth}px`,
+        backgroundColor: 'var(--omara-ntp-surface)',
+        borderColor: 'var(--omara-border)',
+      }}
+      className={`omara-drawer-enter-right relative shrink-0 flex flex-col min-h-0 max-w-[92vw] overflow-hidden ${
+        framed
+          ? 'rounded-2xl border shadow-sm'
+          : 'border-l'
+      }`}
+    >
+      {/* Smooth Left Drag Resize Handle */}
       <div
-        onClick={onClose}
-        aria-hidden="true"
-        className="fixed inset-0 bg-black/30 z-30 lg:hidden"
+        onMouseDown={startResize}
+        title="Drag to resize AI panel"
+        className={`hidden md:block absolute left-0 top-0 bottom-0 w-1.5 cursor-col-resize z-30 transition-colors ${
+          resizing ? 'bg-amber-500/60' : 'hover:bg-amber-500/35'
+        }`}
       />
 
-      <aside
-        aria-label="AI Assistant Side Panel"
+      {/* Sleek Studio Header */}
+      <div
         style={{
           backgroundColor: 'var(--omara-toolbar)',
-          color: 'var(--omara-toolbar-text)',
           borderColor: 'var(--omara-border)',
         }}
-        className={`fixed inset-y-0 right-0 z-40 lg:static w-[368px] max-w-[94vw] h-full flex flex-col shrink-0 shadow-2xl lg:shadow-none select-none overflow-hidden transition-colors ${
-          framed
-            ? 'border-l lg:rounded-[10px] lg:border lg:border-black/12 dark:lg:border-white/12 lg:shadow-[0_1px_3px_rgba(0,0,0,0.08)]'
-            : 'border-l'
-        }`}
+        className="px-3 pt-2.5 pb-2 border-b shrink-0 space-y-2"
       >
-        {/* Top Header matching Omara's Warm Sand Chrome */}
-        <div
-          style={{
-            backgroundColor: 'var(--omara-frame)',
-            color: 'var(--omara-frame-text)',
-            borderColor: 'var(--omara-border)',
-          }}
-          className="relative px-3 py-2 border-b flex items-center justify-between gap-2 shrink-0"
-        >
-          <button
-            type="button"
-            onClick={() => {
-              setShowProviderMenu((v) => !v);
-              setShowAddCustom(false);
-            }}
-            aria-expanded={showProviderMenu}
-            className="flex items-center gap-2 min-w-0 px-2 py-1 rounded-lg omara-tab-inactive transition-colors cursor-pointer"
-          >
-            <span
-              className="w-6 h-6 rounded-md text-[10px] font-bold flex items-center justify-center shrink-0"
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <div
               style={{
                 backgroundColor: 'var(--omara-accent-soft)',
                 color: 'var(--omara-accent-text)',
               }}
+              className="w-7 h-7 rounded-xl flex items-center justify-center shrink-0"
             >
-              {activeProvider.id === 'gemini' ? (
-                <Sparkles className="w-3.5 h-3.5" />
-              ) : (
-                activeProvider.shortMark
-              )}
-            </span>
-            <div className="min-w-0 text-left">
-              <div className="flex items-center gap-1">
-                <span className="text-xs font-semibold truncate">{activeProvider.name}</span>
-                <ChevronDown className="w-3.5 h-3.5 opacity-60 shrink-0" />
-              </div>
-              <div
-                className="text-[10px] truncate"
-                style={{ color: 'var(--omara-frame-muted)' }}
-              >
-                {activeProvider.mode === 'native-gemini' ? 'Built-in AI' : activeProvider.subtitle}
-              </div>
+              <Sparkles className="w-3.5 h-3.5" />
             </div>
-          </button>
+            <div className="min-w-0">
+              <div className="flex items-center gap-1.5">
+                <span className="text-[13px] font-semibold text-neutral-900 dark:text-neutral-100 truncate">
+                  Omara AI
+                </span>
+                <span
+                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${activeProvider.accentBg} ${activeProvider.accentText}`}
+                >
+                  {activeProvider.badge}
+                </span>
+              </div>
+              <p className="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                {activeProvider.subtitle}
+              </p>
+            </div>
+          </div>
 
           <div className="flex items-center gap-0.5 shrink-0">
-            {activeProvider.mode === 'native-gemini' && messages.length > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  stopStreaming();
-                  setMessages([]);
-                }}
-                title="New chat"
-                aria-label="Start a new chat"
-                className="p-1.5 rounded-lg omara-tab-inactive opacity-75 hover:opacity-100 transition-colors cursor-pointer"
-              >
-                <MessageSquarePlus className="w-4 h-4" />
-              </button>
-            )}
-
-            {activeProvider.mode === 'web' && activeProvider.url && (
+            {activeProvider.mode === 'assistant' ? (
               <>
                 <button
                   type="button"
-                  onClick={() => setIframeKey((k) => k + 1)}
-                  title="Reload AI panel"
-                  aria-label="Reload AI panel"
-                  className="p-1.5 rounded-lg omara-tab-inactive opacity-75 hover:opacity-100 transition-colors cursor-pointer"
+                  onClick={() => setShowEngineSettings((v) => !v)}
+                  title="AI Engine Settings (Local Ollama / API Key)"
+                  aria-label="AI Engine Settings"
+                  className={`p-1.5 rounded-lg omara-chrome-btn cursor-pointer ${
+                    showEngineSettings ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : ''
+                  }`}
+                >
+                  <Settings2 className="w-3.5 h-3.5" />
+                </button>
+                {messages.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopStreaming();
+                      setMessages([]);
+                    }}
+                    title="Clear conversation"
+                    aria-label="Clear conversation"
+                    className="p-1.5 rounded-lg omara-chrome-btn cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setReloadNonce((prev) => ({
+                      ...prev,
+                      [activeProvider.id]: (prev[activeProvider.id] || 0) + 1,
+                    }))
+                  }
+                  title={`Reload ${activeProvider.name}`}
+                  aria-label={`Reload ${activeProvider.name}`}
+                  className="p-1.5 rounded-lg omara-chrome-btn cursor-pointer"
                 >
                   <RotateCw className="w-3.5 h-3.5" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => onOpenUrlInTab(activeProvider.url!)}
-                  title={`Open ${activeProvider.name} in a full tab`}
-                  aria-label={`Open ${activeProvider.name} in a full tab`}
-                  className="p-1.5 rounded-lg omara-tab-inactive opacity-75 hover:opacity-100 transition-colors cursor-pointer"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                </button>
+                {activeProvider.url && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenUrlInTab(activeProvider.url!)}
+                    title={`Open ${activeProvider.name} in full tab`}
+                    aria-label={`Open ${activeProvider.name} in full tab`}
+                    className="p-1.5 rounded-lg omara-chrome-btn cursor-pointer"
+                  >
+                    <ExternalLink className="w-3.5 h-3.5" />
+                  </button>
+                )}
               </>
             )}
 
             <button
               type="button"
               onClick={onClose}
-              title="Close AI Side Panel"
-              aria-label="Close AI Side Panel"
-              className="p-1.5 rounded-lg omara-tab-inactive opacity-75 hover:opacity-100 transition-colors cursor-pointer"
+              title="Close AI panel"
+              aria-label="Close AI panel"
+              className="p-1.5 rounded-lg omara-chrome-btn cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
           </div>
+        </div>
 
-          {/* Dropdown Menu to Choose Any AI */}
-          {showProviderMenu && (
-            <div
-              style={{
-                backgroundColor: 'var(--omara-toolbar)',
-                color: 'var(--omara-toolbar-text)',
-                borderColor: 'var(--omara-border)',
-              }}
-              className="absolute left-3 right-3 top-full mt-1.5 z-50 rounded-xl border shadow-xl overflow-hidden"
-            >
-              <div
-                style={{ borderColor: 'var(--omara-border)' }}
-                className="px-3 py-2 border-b flex items-center justify-between"
-              >
-                <span
-                  className="text-[11px] font-semibold"
-                  style={{ color: 'var(--omara-toolbar-muted)' }}
-                >
-                  Choose any AI
-                </span>
+        {/* Tactile Horizontal Provider Pill Bar */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+          {allProviders.map((provider) => {
+            const isActive = provider.id === activeProvider.id;
+            const isCustom = customProviders.some((c) => c.id === provider.id);
+            return (
+              <div key={provider.id} className="relative group shrink-0 flex items-center">
                 <button
                   type="button"
                   onClick={() => {
-                    setShowAddCustom((v) => !v);
-                    setCustomFormError(null);
+                    onSelectProvider(provider.id);
+                    setShowAddCustom(false);
                   }}
-                  style={{ color: 'var(--omara-accent-text)' }}
-                  className="inline-flex items-center gap-1 text-[11px] font-semibold hover:underline cursor-pointer"
-                >
-                  <Plus className="w-3 h-3" />
-                  <span>Add Custom AI</span>
-                </button>
-              </div>
-
-              {showAddCustom && (
-                <form
-                  onSubmit={handleAddCustomSubmit}
-                  style={{
-                    backgroundColor: 'var(--omara-omnibox)',
-                    borderColor: 'var(--omara-border)',
-                  }}
-                  className="p-3 border-b space-y-2"
-                >
-                  <input
-                    type="text"
-                    value={customName}
-                    onChange={(e) => setCustomName(e.target.value)}
-                    placeholder="AI Name (e.g., Mistral, Poe, Kimi)"
-                    style={{
-                      backgroundColor: 'var(--omara-toolbar)',
-                      borderColor: 'var(--omara-border)',
-                    }}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border focus:outline-none"
-                  />
-                  <input
-                    type="text"
-                    value={customUrl}
-                    onChange={(e) => setCustomUrl(e.target.value)}
-                    placeholder="URL (e.g., chat.mistral.ai)"
-                    style={{
-                      backgroundColor: 'var(--omara-toolbar)',
-                      borderColor: 'var(--omara-border)',
-                    }}
-                    className="w-full px-2.5 py-1.5 text-xs rounded-lg border focus:outline-none"
-                  />
-                  {customFormError && (
-                    <p className="text-[11px] text-red-600 dark:text-red-400">{customFormError}</p>
-                  )}
-                  <div className="flex items-center justify-end gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowAddCustom(false);
-                        setCustomFormError(null);
-                      }}
-                      className="px-2.5 py-1 text-[11px] rounded-md omara-chrome-btn cursor-pointer"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="submit"
-                      style={{
-                        backgroundColor: 'var(--omara-accent)',
-                        color: 'var(--omara-accent-fg)',
-                      }}
-                      className="px-3 py-1 text-[11px] font-semibold rounded-md hover:opacity-95 cursor-pointer"
-                    >
-                      Add AI
-                    </button>
-                  </div>
-                </form>
-              )}
-
-              <div className="max-h-72 overflow-y-auto p-1.5 space-y-0.5">
-                {allProviders.map((provider) => {
-                  const isSelected = provider.id === activeProvider.id;
-                  const isCustom = customProviders.some((c) => c.id === provider.id);
-                  return (
-                    <div
-                      key={provider.id}
-                      style={
-                        isSelected
-                          ? { backgroundColor: 'var(--omara-accent-soft)' }
-                          : undefined
-                      }
-                      className="group flex items-center justify-between gap-2 rounded-lg omara-chrome-btn transition-colors"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSelectProvider(provider.id);
-                          setShowProviderMenu(false);
-                        }}
-                        className="flex-1 min-w-0 flex items-center gap-2.5 px-2.5 py-2 text-left cursor-pointer"
-                      >
-                        <span
-                          className="w-6 h-6 rounded-md text-[10px] font-bold flex items-center justify-center shrink-0"
-                          style={
-                            isSelected
-                              ? {
-                                  backgroundColor: 'var(--omara-accent)',
-                                  color: 'var(--omara-accent-fg)',
-                                }
-                              : {
-                                  backgroundColor: 'var(--omara-omnibox)',
-                                  color: 'var(--omara-toolbar-text)',
-                                }
-                          }
-                        >
-                          {provider.id === 'gemini' ? (
-                            <Sparkles className="w-3.5 h-3.5" />
-                          ) : (
-                            provider.shortMark
-                          )}
-                        </span>
-                        <div className="min-w-0 flex-1">
-                          <div className="text-xs font-medium truncate">{provider.name}</div>
-                          <div
-                            className="text-[10px] truncate"
-                            style={{ color: 'var(--omara-toolbar-muted)' }}
-                          >
-                            {provider.subtitle}
-                          </div>
-                        </div>
-                        {isSelected && (
-                          <Check
-                            className="w-3.5 h-3.5 shrink-0"
-                            style={{ color: 'var(--omara-accent)' }}
-                          />
-                        )}
-                      </button>
-                      {isCustom && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onRemoveCustomProvider(provider.id);
-                            if (isSelected) onSelectProvider('gemini');
-                          }}
-                          title={`Remove ${provider.name}`}
-                          aria-label={`Remove ${provider.name}`}
-                          className="p-1.5 mr-1 opacity-55 hover:opacity-100 hover:text-red-600 dark:hover:text-red-400 rounded-md cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </div>
-
-        {/* Clean Omara-Style Tab-Like AI Switcher Strip */}
-        <div
-          style={{
-            backgroundColor: 'var(--omara-toolbar)',
-            borderColor: 'var(--omara-border)',
-          }}
-          className="px-2.5 py-1.5 border-b flex items-center gap-1 overflow-x-auto shrink-0"
-        >
-          {allProviders.slice(0, 5).map((p) => {
-            const active = p.id === activeProvider.id;
-            return (
-              <button
-                key={p.id}
-                type="button"
-                onClick={() => onSelectProvider(p.id)}
-                style={
-                  active
-                    ? {
-                        backgroundColor: 'var(--omara-accent-soft)',
-                        color: 'var(--omara-accent-text)',
-                      }
-                    : { color: 'var(--omara-toolbar-muted)' }
-                }
-                className={`px-2 py-1 rounded-md text-[11px] whitespace-nowrap transition-colors cursor-pointer ${
-                  active ? 'font-semibold' : 'font-medium omara-chrome-btn'
-                }`}
-              >
-                {p.name}
-              </button>
-            );
-          })}
-          <button
-            type="button"
-            onClick={() => {
-              setShowProviderMenu(true);
-              setShowAddCustom(true);
-            }}
-            title="Add another AI"
-            style={{ color: 'var(--omara-toolbar-muted)' }}
-            className="px-1.5 py-1 rounded-md text-[11px] omara-chrome-btn transition-colors cursor-pointer shrink-0 inline-flex items-center gap-0.5"
-          >
-            <Plus className="w-3 h-3" />
-            <span>More</span>
-          </button>
-        </div>
-
-        {/* BODY: Native Built-in Gemini OR Embedded Web AI */}
-        {activeProvider.mode === 'native-gemini' ? (
-          <div className="flex-1 min-h-0 flex flex-col select-text">
-            {hasWebPage && activeWebData && (
-              <div
-                style={{
-                  backgroundColor: 'var(--omara-omnibox)',
-                  borderColor: 'var(--omara-border)',
-                }}
-                className="px-3 py-2 border-b flex items-center justify-between gap-2 shrink-0"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <Globe className="w-3.5 h-3.5 shrink-0 opacity-60" />
-                  <span className="text-[11px] truncate opacity-85">
-                    {activeWebData.title || activeTabTitle}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setUsePageContext((v) => !v)}
                   style={
-                    usePageContext
+                    isActive
                       ? {
                           backgroundColor: 'var(--omara-accent)',
                           color: 'var(--omara-accent-fg)',
                         }
                       : {
-                          backgroundColor: 'var(--omara-toolbar)',
-                          color: 'var(--omara-toolbar-muted)',
+                          backgroundColor: 'var(--omara-omnibox)',
+                          color: 'var(--omara-toolbar-text)',
                         }
                   }
-                  className="px-2 py-0.5 rounded-md text-[10px] font-semibold shrink-0 transition-colors cursor-pointer"
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11.5px] font-medium cursor-pointer shrink-0 ${
+                    isActive ? 'shadow-xs' : 'hover:opacity-90'
+                  }`}
                 >
-                  {usePageContext ? 'Page Context On' : 'Page Context Off'}
+                  {provider.id === 'duckai' ? (
+                    <ShieldCheck className="w-3 h-3" />
+                  ) : provider.id === 'assistant' ? (
+                    <Bot className="w-3 h-3" />
+                  ) : (
+                    <Globe className="w-3 h-3 opacity-75" />
+                  )}
+                  <span>{provider.name}</span>
+                </button>
+                {isCustom && (
+                  <button
+                    type="button"
+                    onClick={() => onRemoveCustomProvider(provider.id)}
+                    title={`Remove ${provider.name}`}
+                    className="ml-0.5 p-0.5 rounded-full text-neutral-400 hover:text-red-500 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => setShowAddCustom((v) => !v)}
+            style={{
+              backgroundColor: 'var(--omara-omnibox)',
+              color: 'var(--omara-toolbar-muted)',
+            }}
+            className="inline-flex items-center gap-1 px-2 py-1 rounded-full text-[11px] font-medium cursor-pointer shrink-0 hover:opacity-90"
+            title="Add custom AI website"
+          >
+            <Plus className="w-3 h-3" />
+            <span>Add</span>
+          </button>
+        </div>
+
+        {/* Add Custom AI Form */}
+        {showAddCustom && (
+          <form
+            onSubmit={handleAddCustomSubmit}
+            style={{
+              backgroundColor: 'var(--omara-ntp-surface)',
+              borderColor: 'var(--omara-border)',
+            }}
+            className="omara-popover-enter rounded-xl border p-2.5 space-y-2 text-xs"
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-neutral-800 dark:text-neutral-100">
+                Add any AI tool
+              </span>
+              <button
+                type="button"
+                onClick={() => setShowAddCustom(false)}
+                className="text-neutral-400 hover:text-neutral-600 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-1.5">
+              <input
+                type="text"
+                value={customName}
+                onChange={(e) => setCustomName(e.target.value)}
+                placeholder="Name (e.g. Mistral)"
+                className="px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-transparent text-xs outline-none"
+              />
+              <input
+                type="text"
+                value={customUrl}
+                onChange={(e) => setCustomUrl(e.target.value)}
+                placeholder="https://chat.mistral.ai"
+                className="px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-transparent text-xs outline-none"
+              />
+            </div>
+            {customFormError && <p className="text-[11px] text-red-500">{customFormError}</p>}
+            <button
+              type="submit"
+              style={{
+                backgroundColor: 'var(--omara-accent)',
+                color: 'var(--omara-accent-fg)',
+              }}
+              className="w-full py-1.5 rounded-lg text-xs font-semibold cursor-pointer"
+            >
+              Add to AI Panel
+            </button>
+          </form>
+        )}
+      </div>
+
+      {/* Main Panel Body */}
+      <div className="relative flex-1 min-h-0 flex flex-col overflow-hidden">
+        {/* Persistent Real Chromium Webviews for Web AI Providers (Desktop Mode) */}
+        {isDesktopApp &&
+          allProviders
+            .filter((p) => p.mode === 'web' && p.url && mountedWebProviders.includes(p.id))
+            .map((provider) => {
+              const isVisible = activeProvider.id === provider.id;
+              return (
+                <div
+                  key={`${provider.id}-${reloadNonce[provider.id] || 0}`}
+                  className={`flex-1 min-h-0 w-full ${isVisible ? 'flex flex-col' : 'hidden'}`}
+                >
+                  {React.createElement('webview', {
+                    src: provider.url,
+                    partition: 'persist:omara-ai',
+                    allowpopups: 'true',
+                    style: { width: '100%', height: '100%', flex: 1, display: 'flex' },
+                  })}
+                </div>
+              );
+            })}
+
+        {/* Web Preview Mode Fallback for Web AI Providers */}
+        {!isDesktopApp && activeProvider.mode === 'web' && (
+          <div className="flex-1 flex flex-col items-center justify-center p-6 text-center space-y-3">
+            <div className="w-12 h-12 rounded-2xl bg-amber-500/15 text-amber-700 dark:text-amber-300 flex items-center justify-center">
+              <Sparkles className="w-6 h-6" />
+            </div>
+            <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+              {activeProvider.name} runs natively in Omara Desktop
+            </h3>
+            <p className="text-xs text-neutral-500 dark:text-neutral-400 max-w-[280px] leading-relaxed">
+              In the installed Omara desktop browser, {activeProvider.name} opens live inside this
+              side panel using Chromium—with full login and zero iframe blocking.
+            </p>
+            {activeProvider.url && (
+              <button
+                type="button"
+                onClick={() => onOpenUrlInTab(activeProvider.url!)}
+                style={{
+                  backgroundColor: 'var(--omara-accent)',
+                  color: 'var(--omara-accent-fg)',
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold cursor-pointer"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Open {activeProvider.name} in Tab
+              </button>
+            )}
+          </div>
+        )}
+
+        {/* Built-in Private Page Assistant Mode (Local Ollama / BYOK / Page Reader) */}
+        {activeProvider.mode === 'assistant' && (
+          <div className="flex-1 min-h-0 flex flex-col">
+            {/* Engine Settings Drawer */}
+            {showEngineSettings && (
+              <div
+                style={{
+                  backgroundColor: 'var(--omara-toolbar)',
+                  borderColor: 'var(--omara-border)',
+                }}
+                className="omara-popover-enter p-3 border-b space-y-2.5 text-xs shrink-0"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-neutral-900 dark:text-neutral-100 flex items-center gap-1.5">
+                    <Cpu className="w-3.5 h-3.5" />
+                    Private AI Engine
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowEngineSettings(false)}
+                    className="text-neutral-400 hover:text-neutral-600 cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      { id: 'ollama', label: 'Local Ollama' },
+                      { id: 'gemini-key', label: 'Gemini Key' },
+                      { id: 'openai-key', label: 'OpenAI Key' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateAiSettings({ engine: opt.id })}
+                      style={
+                        aiSettings.engine === opt.id
+                          ? {
+                              backgroundColor: 'var(--omara-accent)',
+                              color: 'var(--omara-accent-fg)',
+                            }
+                          : { backgroundColor: 'var(--omara-omnibox)' }
+                      }
+                      className="py-1.5 px-2 rounded-lg text-[11px] font-medium cursor-pointer"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                {aiSettings.engine === 'ollama' && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                      100% offline on your own computer—zero data ever leaves your device.
+                    </p>
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={aiSettings.ollamaUrl}
+                        onChange={(e) => updateAiSettings({ ollamaUrl: e.target.value })}
+                        placeholder="http://localhost:11434"
+                        className="flex-1 px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-transparent text-xs outline-none"
+                      />
+                      <button
+                        type="button"
+                        onClick={detectOllamaModels}
+                        disabled={checkingOllama}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 text-[11px] font-medium cursor-pointer"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${checkingOllama ? 'animate-spin' : ''}`} />
+                        Scan
+                      </button>
+                    </div>
+                    {ollamaModels.length > 0 ? (
+                      <select
+                        value={aiSettings.ollamaModel}
+                        onChange={(e) => updateAiSettings({ ollamaModel: e.target.value })}
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-white dark:bg-stone-900 text-xs outline-none"
+                      >
+                        {ollamaModels.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type="text"
+                        value={aiSettings.ollamaModel}
+                        onChange={(e) => updateAiSettings({ ollamaModel: e.target.value })}
+                        placeholder="Model (e.g. llama3.2, qwen2.5, gemma3)"
+                        className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-transparent text-xs outline-none"
+                      />
+                    )}
+                  </div>
+                )}
+
+                {aiSettings.engine === 'gemini-key' && (
+                  <div className="space-y-1.5">
+                    <p className="text-[11px] text-neutral-500 dark:text-neutral-400 flex items-center gap-1">
+                      <KeyRound className="w-3 h-3" /> Stored locally on this computer only.
+                    </p>
+                    <input
+                      type="password"
+                      value={aiSettings.geminiApiKey}
+                      onChange={(e) => updateAiSettings({ geminiApiKey: e.target.value })}
+                      placeholder="Paste your Gemini API key (AIza...)"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-transparent text-xs outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={aiSettings.geminiModel}
+                      onChange={(e) => updateAiSettings({ geminiModel: e.target.value })}
+                      placeholder="gemini-2.5-flash"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-transparent text-xs outline-none"
+                    />
+                  </div>
+                )}
+
+                {aiSettings.engine === 'openai-key' && (
+                  <div className="space-y-1.5">
+                    <input
+                      type="text"
+                      value={aiSettings.openaiBaseUrl}
+                      onChange={(e) => updateAiSettings({ openaiBaseUrl: e.target.value })}
+                      placeholder="https://api.openai.com/v1"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-transparent text-xs outline-none"
+                    />
+                    <input
+                      type="password"
+                      value={aiSettings.openaiApiKey}
+                      onChange={(e) => updateAiSettings({ openaiApiKey: e.target.value })}
+                      placeholder="Paste your API key (sk-...)"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-transparent text-xs outline-none"
+                    />
+                    <input
+                      type="text"
+                      value={aiSettings.openaiModel}
+                      onChange={(e) => updateAiSettings({ openaiModel: e.target.value })}
+                      placeholder="gpt-4o-mini"
+                      className="w-full px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-transparent text-xs outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Active Page Context Bar */}
+            {isWebPageOpen && (
+              <div
+                style={{ borderColor: 'var(--omara-border)' }}
+                className="px-3 py-2 border-b flex items-center justify-between gap-2 text-[11px] bg-amber-500/5 shrink-0"
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Globe className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                  <span className="truncate font-medium text-neutral-700 dark:text-neutral-200">
+                    {activeTabTitle || activeTabUrl}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setUsePageContext((v) => !v)}
+                  className={`px-2 py-0.5 rounded-full text-[10.5px] font-semibold cursor-pointer shrink-0 ${
+                    usePageContext
+                      ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                      : 'bg-stone-200 dark:bg-stone-800 text-stone-500'
+                  }`}
+                >
+                  {usePageContext ? 'Reading page' : 'Page off'}
                 </button>
               </div>
             )}
 
-            {/* Chat Messages Scroll Area */}
+            {/* Chat Feed */}
             <div className="flex-1 overflow-y-auto px-3.5 py-3 space-y-3">
               {messages.length === 0 ? (
-                <div className="pt-3 space-y-4">
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="w-7 h-7 rounded-lg flex items-center justify-center shrink-0"
-                        style={{
-                          backgroundColor: 'var(--omara-accent-soft)',
-                          color: 'var(--omara-accent-text)',
-                        }}
-                      >
-                        <Sparkles className="w-4 h-4" />
-                      </span>
-                      <h2 className="font-display text-sm font-semibold">
-                        Ask Gemini
-                      </h2>
-                    </div>
-                    <p
-                      className="text-xs leading-relaxed"
-                      style={{ color: 'var(--omara-toolbar-muted)' }}
+                <div className="py-5 space-y-4">
+                  <div className="text-center space-y-1.5">
+                    <div
+                      style={{
+                        backgroundColor: 'var(--omara-accent-soft)',
+                        color: 'var(--omara-accent-text)',
+                      }}
+                      className="w-11 h-11 rounded-2xl mx-auto flex items-center justify-center"
                     >
-                      {hasWebPage
-                        ? 'Summarize the open page, ask questions, or switch to Copilot, Claude, ChatGPT, or any custom AI above.'
-                        : 'Chat right beside your browsing, or switch to Copilot, Claude, ChatGPT, or any AI from the bar above.'}
+                      <Sparkles className="w-5 h-5" />
+                    </div>
+                    <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+                      Private Page Assistant
+                    </h3>
+                    <p className="text-xs text-neutral-500 dark:text-neutral-400 max-w-[270px] mx-auto leading-relaxed">
+                      Runs on your local Ollama model or your own API key—or switch to{' '}
+                      <button
+                        type="button"
+                        onClick={() => onSelectProvider('duckai')}
+                        className="underline font-semibold text-emerald-700 dark:text-emerald-400 cursor-pointer"
+                      >
+                        Duck.ai
+                      </button>{' '}
+                      for instant free zero-login chat.
                     </p>
                   </div>
 
-                  <div className="space-y-1.5">
-                    {quickPrompts.map((prompt) => (
+                  {/* Quick 1-click actions */}
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      {
+                        label: 'Summarize page',
+                        prompt: 'Give me a clear, concise summary of this webpage in 5 bullet points.',
+                      },
+                      {
+                        label: 'Explain simply',
+                        prompt: 'Explain what this page is about in simple, everyday language.',
+                      },
+                      {
+                        label: 'Key takeaways',
+                        prompt: 'What are the most important facts, dates, or takeaways on this page?',
+                      },
+                      {
+                        label: 'Draft notes',
+                        prompt: 'Turn this page into clean, structured study notes I can save to Word.',
+                      },
+                    ].map((action) => (
                       <button
-                        key={prompt}
+                        key={action.label}
                         type="button"
-                        onClick={() => handleSendMessage(prompt)}
+                        onClick={() => void handleSendMessage(action.prompt)}
                         style={{
                           backgroundColor: 'var(--omara-omnibox)',
                           borderColor: 'var(--omara-border)',
                         }}
-                        className="w-full text-left px-3 py-2 rounded-lg text-xs border hover:opacity-90 transition-opacity cursor-pointer"
+                        className="text-left p-2.5 rounded-xl border text-xs font-medium text-neutral-800 dark:text-neutral-100 hover:shadow-xs cursor-pointer"
                       >
-                        {prompt}
+                        {action.label}
                       </button>
                     ))}
                   </div>
@@ -879,78 +1220,69 @@ export default function AiSidePanel({
                       msg.role === 'user' ? 'items-end' : 'items-start'
                     }`}
                   >
-                    {msg.role === 'user' ? (
-                      <div
-                        style={{
-                          backgroundColor: 'var(--omara-accent)',
-                          color: 'var(--omara-accent-fg)',
-                        }}
-                        className="max-w-[88%] px-3 py-2 rounded-2xl rounded-br-sm text-xs leading-relaxed whitespace-pre-wrap"
-                      >
-                        {msg.content}
-                      </div>
-                    ) : (
-                      <div
-                        style={
-                          msg.error
-                            ? undefined
-                            : {
-                                backgroundColor: 'var(--omara-omnibox)',
-                                borderColor: 'var(--omara-border)',
-                              }
-                        }
-                        className={`w-full rounded-xl px-3 py-2.5 text-xs border ${
-                          msg.error
-                            ? 'bg-red-50 dark:bg-red-950/30 border-red-200 dark:border-red-900/60 text-red-700 dark:text-red-300'
+                    <div
+                      style={
+                        msg.role === 'user'
+                          ? {
+                              backgroundColor: 'var(--omara-accent)',
+                              color: 'var(--omara-accent-fg)',
+                            }
+                          : {
+                              backgroundColor: 'var(--omara-omnibox)',
+                            }
+                      }
+                      className={`max-w-[92%] rounded-2xl px-3.5 py-2.5 text-[12.5px] ${
+                        msg.error
+                          ? 'border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300'
+                          : msg.role === 'assistant'
+                            ? 'text-neutral-800 dark:text-neutral-100'
                             : ''
-                        }`}
-                      >
-                        {msg.content ? (
+                      }`}
+                    >
+                      {msg.role === 'assistant' ? (
+                        msg.content ? (
                           <FormattedAssistantText content={msg.content} />
                         ) : (
-                          <div className="flex items-center gap-1.5 py-1 opacity-50">
-                            <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse" />
-                            <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:150ms]" />
-                            <span className="w-1.5 h-1.5 rounded-full bg-current animate-pulse [animation-delay:300ms]" />
-                          </div>
-                        )}
+                          <span className="inline-flex items-center gap-1.5 text-neutral-400">
+                            <Sparkles className="w-3.5 h-3.5 animate-pulse" /> Thinking…
+                          </span>
+                        )
+                      ) : (
+                        <p className="leading-relaxed whitespace-pre-wrap">{msg.content}</p>
+                      )}
+                    </div>
 
-                        {msg.content && !msg.error && !streaming && (
-                          <div
-                            style={{ borderColor: 'var(--omara-border)' }}
-                            className="mt-2 pt-1.5 border-t flex items-center gap-2.5"
-                          >
-                            <button
-                              type="button"
-                              onClick={() => handleCopy(msg.id, msg.content)}
-                              style={{ color: 'var(--omara-toolbar-muted)' }}
-                              className="inline-flex items-center gap-1 text-[11px] hover:opacity-100 opacity-80 cursor-pointer"
-                            >
-                              {copiedId === msg.id ? (
-                                <Check className="w-3 h-3 text-emerald-600" />
-                              ) : (
-                                <Copy className="w-3 h-3" />
-                              )}
-                              <span>{copiedId === msg.id ? 'Copied' : 'Copy'}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                onSaveToWord(
-                                  hasWebPage && activeWebData?.title
-                                    ? `Notes - ${activeWebData.title}`
-                                    : 'AI Assistant Notes',
-                                  msg.content
-                                )
-                              }
-                              style={{ color: 'var(--omara-accent-text)' }}
-                              className="inline-flex items-center gap-1 text-[11px] font-medium hover:underline cursor-pointer"
-                            >
-                              <FileText className="w-3 h-3" />
-                              <span>Save to Word</span>
-                            </button>
-                          </div>
-                        )}
+                    {msg.role === 'assistant' && msg.content && !msg.error && (
+                      <div className="flex items-center gap-2 mt-1 px-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(msg.content);
+                            setCopiedId(msg.id);
+                            setTimeout(() => setCopiedId(null), 1500);
+                          }}
+                          className="inline-flex items-center gap-1 text-[10.5px] text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200 cursor-pointer"
+                        >
+                          {copiedId === msg.id ? (
+                            <Check className="w-3 h-3 text-emerald-500" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>{copiedId === msg.id ? 'Copied' : 'Copy'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSaveToWord(
+                              activeTabTitle ? `AI Notes — ${activeTabTitle}` : 'Omara AI Notes',
+                              msg.content
+                            )
+                          }
+                          className="inline-flex items-center gap-1 text-[10.5px] text-neutral-500 hover:text-neutral-800 dark:hover:text-neutral-200 cursor-pointer"
+                        >
+                          <FileText className="w-3 h-3" />
+                          <span>Save to Word</span>
+                        </button>
                       </div>
                     )}
                   </div>
@@ -959,21 +1291,23 @@ export default function AiSidePanel({
               <div ref={scrollEndRef} />
             </div>
 
-            {/* Composer styled identically to Omara's Omnibox */}
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                void handleSendMessage();
-              }}
-              style={{
-                backgroundColor: 'var(--omara-toolbar)',
-                borderColor: 'var(--omara-border)',
-              }}
-              className="p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] border-t shrink-0"
+            {/* Composer */}
+            <div
+              style={{ borderColor: 'var(--omara-border)' }}
+              className="p-2.5 border-t shrink-0"
             >
-              <div className="flex items-end gap-2 rounded-lg omara-omnibox px-2.5 py-2 transition-all">
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleSendMessage();
+                }}
+                style={{
+                  backgroundColor: 'var(--omara-omnibox)',
+                  borderColor: 'var(--omara-border)',
+                }}
+                className="flex items-end gap-1.5 rounded-2xl border px-3 py-2"
+              >
                 <textarea
-                  ref={inputRef}
                   rows={1}
                   value={draft}
                   onChange={(e) => setDraft(e.target.value)}
@@ -984,20 +1318,18 @@ export default function AiSidePanel({
                     }
                   }}
                   placeholder={
-                    hasWebPage && usePageContext
-                      ? 'Ask about this page...'
-                      : 'Ask Gemini anything...'
+                    isWebPageOpen && usePageContext
+                      ? 'Ask about this page…'
+                      : 'Ask Omara AI anything…'
                   }
-                  style={{ color: 'var(--omara-toolbar-text)' }}
-                  className="flex-1 min-w-0 max-h-28 resize-none bg-transparent text-xs placeholder:opacity-55 focus:outline-none leading-relaxed"
+                  className="flex-1 bg-transparent resize-none text-xs text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 outline-none max-h-28 py-1"
                 />
                 {streaming ? (
                   <button
                     type="button"
                     onClick={stopStreaming}
-                    title="Stop generating"
-                    aria-label="Stop generating"
-                    className="p-1.5 rounded-md bg-neutral-800 dark:bg-neutral-200 text-white dark:text-neutral-900 hover:opacity-90 cursor-pointer shrink-0"
+                    aria-label="Stop"
+                    className="p-1.5 rounded-xl bg-red-500 text-white cursor-pointer shrink-0"
                   >
                     <Square className="w-3.5 h-3.5 fill-current" />
                   </button>
@@ -1005,90 +1337,21 @@ export default function AiSidePanel({
                   <button
                     type="submit"
                     disabled={!draft.trim()}
-                    title="Send message"
                     aria-label="Send message"
                     style={{
                       backgroundColor: 'var(--omara-accent)',
                       color: 'var(--omara-accent-fg)',
                     }}
-                    className="p-1.5 rounded-md disabled:opacity-35 hover:opacity-95 transition-opacity cursor-pointer disabled:cursor-default shrink-0"
+                    className="p-1.5 rounded-xl disabled:opacity-40 cursor-pointer shrink-0"
                   >
                     <ArrowUp className="w-3.5 h-3.5" />
                   </button>
                 )}
-              </div>
-            </form>
-          </div>
-        ) : (
-          /* External Web AI Mode (Copilot, Claude, ChatGPT, Perplexity, Duck.ai, Custom URL) */
-          <div className="flex-1 min-h-0 flex flex-col">
-            <div
-              style={{
-                backgroundColor: 'var(--omara-omnibox)',
-                borderColor: 'var(--omara-border)',
-              }}
-              className="px-3 py-2 border-b flex items-center justify-between gap-2 shrink-0"
-            >
-              <span
-                className="text-[11px] truncate"
-                style={{ color: 'var(--omara-toolbar-muted)' }}
-              >
-                {activeProvider.subtitle}
-              </span>
-              {activeProvider.url && (
-                <button
-                  type="button"
-                  onClick={() => onOpenUrlInTab(activeProvider.url!)}
-                  style={{
-                    backgroundColor: 'var(--omara-accent)',
-                    color: 'var(--omara-accent-fg)',
-                  }}
-                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-semibold hover:opacity-95 transition-opacity cursor-pointer shrink-0"
-                >
-                  <ExternalLink className="w-3 h-3" />
-                  <span>Open in Tab</span>
-                </button>
-              )}
-            </div>
-
-            <div className="relative flex-1 min-h-0 bg-white dark:bg-[#1a1a1a]">
-              {activeProvider.url && (
-                <iframe
-                  key={`${activeProvider.id}-${iframeKey}`}
-                  src={activeProvider.url}
-                  title={`${activeProvider.name} AI Side Panel`}
-                  referrerPolicy="no-referrer"
-                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups"
-                  className="w-full h-full border-0 bg-white"
-                />
-              )}
-            </div>
-
-            <div
-              style={{
-                backgroundColor: 'var(--omara-toolbar)',
-                borderColor: 'var(--omara-border)',
-              }}
-              className="px-3 py-2.5 pb-[max(0.65rem,env(safe-area-inset-bottom))] border-t flex items-center justify-between gap-2 shrink-0"
-            >
-              <p
-                className="text-[11px] leading-snug"
-                style={{ color: 'var(--omara-toolbar-muted)' }}
-              >
-                If {activeProvider.name} restricts embedding, open it in a tab or chat live with Gemini here.
-              </p>
-              <button
-                type="button"
-                onClick={() => onSelectProvider('gemini')}
-                style={{ color: 'var(--omara-accent-text)' }}
-                className="text-[11px] font-semibold whitespace-nowrap hover:underline cursor-pointer shrink-0"
-              >
-                Use Gemini
-              </button>
+              </form>
             </div>
           </div>
         )}
-      </aside>
-    </>
+      </div>
+    </aside>
   );
 }

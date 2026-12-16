@@ -7,6 +7,9 @@ export interface DesktopShieldConfig {
   stripUtm: boolean;
   httpsOnly: boolean;
   familySafe: boolean;
+  blockThirdPartyCookies?: boolean;
+  antiFingerprint?: boolean;
+  autoBurnOnExit?: boolean;
   customBlockedDomains: string[];
   pausedHosts?: string[];
 }
@@ -156,7 +159,70 @@ export const TRACKING_QUERY_PARAMS = new Set([
   'wickedid',
   'oly_anon_id',
   'oly_enc_id',
+  'si',
 ]);
+
+// Essential auth & video media hosts allowed to receive cookies for logins/streaming
+const ESSENTIAL_AUTH_AND_MEDIA_ROOTS = new Set([
+  'google.com',
+  'gstatic.com',
+  'googleapis.com',
+  'youtube.com',
+  'googlevideo.com',
+  'ytimg.com',
+  'microsoftonline.com',
+  'live.com',
+  'apple.com',
+  'github.com',
+  'cloudflare.com',
+  'challenges.cloudflare.com',
+  'hcaptcha.com',
+  'recaptcha.net',
+  'stripe.com',
+  'paypal.com',
+  'openai.com',
+  'chatgpt.com',
+  'anthropic.com',
+  'claude.ai',
+]);
+
+export function getRegistrableDomain(hostname: string): string {
+  const clean = hostname.toLowerCase().replace(/\.$/, '');
+  const parts = clean.split('.').filter(Boolean);
+  if (parts.length <= 2) return clean;
+  const lastTwo = parts.slice(-2).join('.');
+  const multiTlds = new Set(['co.uk', 'org.uk', 'com.au', 'co.jp', 'com.tr', 'com.br', 'co.in']);
+  if (multiTlds.has(lastTwo) && parts.length >= 3) {
+    return parts.slice(-3).join('.');
+  }
+  return lastTwo;
+}
+
+export function isThirdPartyRequest(requestUrl: string, pageUrl: string): boolean {
+  try {
+    const reqHost = new URL(requestUrl).hostname.toLowerCase();
+    const pageHost = new URL(pageUrl).hostname.toLowerCase();
+    const reqRoot = getRegistrableDomain(reqHost);
+    const pageRoot = getRegistrableDomain(pageHost);
+    if (reqRoot === pageRoot) return false;
+    if (ESSENTIAL_AUTH_AND_MEDIA_ROOTS.has(reqRoot)) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function resolveDoHServers(dnsProvider?: string): string[] {
+  const lower = (dnsProvider || '').toLowerCase();
+  if (lower.includes('quad9')) {
+    return ['https://dns.quad9.net/dns-query'];
+  }
+  if (lower.includes('cloudflare') || lower.includes('1.1.1.1')) {
+    return ['https://cloudflare-dns.com/dns-query'];
+  }
+  // Default: Mullvad Ad-Blocking DoH (kills ads & trackers at the DNS layer too)
+  return ['https://adblock.dns.mullvad.net/dns-query'];
+}
 
 function hostMatchesList(hostname: string, domains: string[]): string | null {
   const lower = hostname.toLowerCase();
@@ -366,7 +432,6 @@ export function evaluateNetworkRequest(
   }
 
   if (!isMainFrame && config.blockSocial) {
-    // Allow social domains when the user is actually visiting that social platform directly
     const socialHit = hostMatchesList(reqHost, SOCIAL_TRACKERS);
     const isSamePlatform =
       (pageHost.includes('facebook.com') && reqHost.includes('facebook')) ||

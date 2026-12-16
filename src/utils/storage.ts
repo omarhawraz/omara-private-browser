@@ -404,6 +404,9 @@ export const DEFAULT_SHIELD_CONFIG: ShieldConfig = {
   stripUtm: true,
   httpsOnly: true,
   familySafe: false,
+  blockThirdPartyCookies: true,
+  antiFingerprint: true,
+  autoBurnOnExit: false,
   customBlockedDomains: ['doubleclick.net', 'taboola.com', 'outbrain.com'],
 };
 
@@ -415,6 +418,7 @@ export const DEFAULT_VPN_CONFIG: VpnConfig = {
   dnsProvider: 'Mullvad DNS (Ad-Block)',
   webrtcGuard: true,
   splitTunnelBypass: [],
+  customProxyUrl: '',
 };
 
 export const DEFAULT_EXTENSIONS: ExtensionMeta[] = [
