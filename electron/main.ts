@@ -8,17 +8,24 @@ import {
   shell,
   type Session,
 } from 'electron';
-import fs from 'fs/promises';
 import fsSync from 'fs';
 import path from 'path';
 import { pathToFileURL } from 'url';
-import { FiltersEngine, Request } from '@ghostery/adblocker';
 import {
   evaluateNetworkRequest,
   isThirdPartyRequest,
   resolveDoHServers,
   type DesktopShieldConfig,
 } from './adblock';
+import {
+  evaluateRequestWithRust,
+  getRustShieldRuleCount,
+  initRustShield,
+  isRustShieldActive,
+  isThirdPartyWithRust,
+  loadCommunityFilterListsIntoRust,
+  syncRustShieldConfig,
+} from './rust-shield';
 import { fetchPrivateSearchSuggestions, runOmaraPrivateSearch } from './search';
 import { translateTextBatch } from './translate';
 
@@ -35,8 +42,6 @@ app.commandLine.appendSwitch('disk-cache-size', '67108864');
 app.commandLine.appendSwitch('js-flags', '--max-old-space-size=256');
 
 let mainWindow: BrowserWindow | null = null;
-let ghosteryEngine: FiltersEngine | null = null;
-let ghosteryRuleCount = 0;
 
 let shieldConfig: DesktopShieldConfig = {
   enabled: true,
@@ -100,19 +105,16 @@ function isOAuthPopupUrl(rawUrl: string): boolean {
   }
 }
 
-async function initGhosteryAdblockEngine(): Promise<void> {
-  try {
-    // Use AdsAndTracking (EasyList + EasyPrivacy): ~50% lower RAM than Full and never breaks site layouts
-    const cachePath = path.join(app.getPath('userData'), 'omara-easylist-lite-v2.bin');
-    const engine = await FiltersEngine.fromPrebuiltAdsAndTracking(globalThis.fetch, {
-      path: cachePath,
-      read: (p: string) => fs.readFile(p),
-      write: (p: string, buf: Uint8Array) => fs.writeFile(p, buf),
-    });
-    ghosteryEngine = engine;
-    ghosteryRuleCount = 85000;
-  } catch {
-    // Graceful fallback: built-in electron/adblock.ts rules remain active even completely offline
+async function initRustAdblockEngine(): Promise<void> {
+  const wasmPath = path.join(__dirname, 'omara_shield_core.wasm');
+  const loaded = initRustShield(wasmPath);
+  if (loaded) {
+    syncRustShieldConfig(shieldConfig);
+    try {
+      await loadCommunityFilterListsIntoRust(app.getPath('userData'));
+    } catch {
+      // Built-in Rust rules remain active even completely offline
+    }
   }
 }
 
@@ -137,35 +139,6 @@ function applySecureDns(providerName: string): void {
   }
 }
 
-function mapElectronResourceType(
-  resourceType: string
-): 'main_frame' | 'sub_frame' | 'stylesheet' | 'script' | 'image' | 'font' | 'xhr' | 'ping' | 'media' | 'websocket' | 'other' {
-  switch (resourceType) {
-    case 'mainFrame':
-      return 'main_frame';
-    case 'subFrame':
-      return 'sub_frame';
-    case 'stylesheet':
-      return 'stylesheet';
-    case 'script':
-      return 'script';
-    case 'image':
-      return 'image';
-    case 'font':
-      return 'font';
-    case 'xhr':
-      return 'xhr';
-    case 'ping':
-      return 'ping';
-    case 'media':
-      return 'media';
-    case 'webSocket':
-      return 'websocket';
-    default:
-      return 'other';
-  }
-}
-
 function resolveRequestPageUrl(details: {
   url: string;
   referrer?: string;
@@ -187,21 +160,6 @@ function resolveRequestPageUrl(details: {
   return details.url;
 }
 
-function isProtectedCoreHost(hostname: string): boolean {
-  return (
-    hostname === 'googlevideo.com' ||
-    hostname.endsWith('.googlevideo.com') ||
-    hostname === 'ytimg.com' ||
-    hostname.endsWith('.ytimg.com') ||
-    hostname === 'ggpht.com' ||
-    hostname.endsWith('.ggpht.com') ||
-    hostname === 'wikipedia.org' ||
-    hostname.endsWith('.wikipedia.org') ||
-    hostname === 'wikimedia.org' ||
-    hostname.endsWith('.wikimedia.org')
-  );
-}
-
 function attachPrivacyControlsToSession(targetSession: Session): void {
   if (configuredSessions.has(targetSession)) return;
   configuredSessions.add(targetSession);
@@ -210,18 +168,15 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
   targetSession.setUserAgent(cleanUa);
 
   // Unified network-level ad, tracker, EasyList/EasyPrivacy, UTM, HTTPS, and Family Safe filtering
+  // powered by Omara's compiled Rust Shield Core (WASM) with automatic fallback
   targetSession.webRequest.onBeforeRequest(
     { urls: ['http://*/*', 'https://*/*'] },
     (details, callback) => {
       const pageUrl = resolveRequestPageUrl(details);
 
-      // 1. Fast built-in rules (Family Safe, HTTPS-Only, UTM stripping, custom domains, YouTube ad beacons)
-      const decision = evaluateNetworkRequest(
-        details.url,
-        details.resourceType,
-        pageUrl,
-        shieldConfig
-      );
+      const decision =
+        evaluateRequestWithRust(details.url, details.resourceType, pageUrl) ??
+        evaluateNetworkRequest(details.url, details.resourceType, pageUrl, shieldConfig);
 
       if (decision.event && mainWindow && !mainWindow.isDestroyed()) {
         mainWindow.webContents.send('omara:blocked-event', decision.event);
@@ -237,56 +192,6 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
         return;
       }
 
-      // 2. EasyList / EasyPrivacy engine (subrequests only, never mainFrame or protected video/wiki CDNs)
-      if (
-        ghosteryEngine &&
-        shieldConfig.enabled &&
-        (shieldConfig.blockAds || shieldConfig.blockTrackers) &&
-        details.resourceType !== 'mainFrame'
-      ) {
-        let reqHost = '';
-        let pageHost = '';
-        try {
-          reqHost = new URL(details.url).hostname.toLowerCase();
-          pageHost = pageUrl.startsWith('http') ? new URL(pageUrl).hostname.toLowerCase() : reqHost;
-        } catch {
-          // ignore
-        }
-
-        const hostPaused = Boolean(
-          pageHost &&
-            shieldConfig.pausedHosts?.some((h) => pageHost === h || pageHost.endsWith(`.${h}`))
-        );
-
-        if (!hostPaused && !isProtectedCoreHost(reqHost)) {
-          try {
-            const result = ghosteryEngine.match(
-              Request.fromRawDetails({
-                url: details.url,
-                sourceUrl: pageUrl,
-                type: mapElectronResourceType(details.resourceType),
-              })
-            );
-            if (result.match) {
-              if (mainWindow && !mainWindow.isDestroyed()) {
-                mainWindow.webContents.send('omara:blocked-event', {
-                  category: shieldConfig.blockAds ? 'ad' : 'tracker',
-                  target: reqHost || details.url,
-                  host: reqHost,
-                  pageHost,
-                  reason: 'Blocked by Omara EasyList Shield',
-                  timestamp: Date.now(),
-                });
-              }
-              callback({ cancel: true });
-              return;
-            }
-          } catch {
-            // Never block on parser error
-          }
-        }
-      }
-
       callback({});
     }
   );
@@ -300,13 +205,15 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
       headers['Sec-GPC'] = '1';
 
       const pageUrl = resolveRequestPageUrl(details);
+      const thirdParty =
+        isThirdPartyWithRust(details.url, pageUrl) ?? isThirdPartyRequest(details.url, pageUrl);
 
       if (
         shieldConfig.enabled &&
         details.resourceType !== 'mainFrame' &&
         pageUrl !== details.url &&
         pageUrl.startsWith('http') &&
-        isThirdPartyRequest(details.url, pageUrl)
+        thirdParty
       ) {
         if (shieldConfig.blockThirdPartyCookies !== false) {
           delete headers['Cookie'];
@@ -332,6 +239,8 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
     { urls: ['http://*/*', 'https://*/*'] },
     (details, callback) => {
       const pageUrl = resolveRequestPageUrl(details);
+      const thirdParty =
+        isThirdPartyWithRust(details.url, pageUrl) ?? isThirdPartyRequest(details.url, pageUrl);
 
       if (
         shieldConfig.enabled &&
@@ -340,7 +249,7 @@ function attachPrivacyControlsToSession(targetSession: Session): void {
         details.responseHeaders &&
         pageUrl !== details.url &&
         pageUrl.startsWith('http') &&
-        isThirdPartyRequest(details.url, pageUrl)
+        thirdParty
       ) {
         const cleanedHeaders = { ...details.responseHeaders };
         delete cleanedHeaders['set-cookie'];
@@ -642,10 +551,11 @@ function compareSemver(a: string, b: string): number {
 ipcMain.handle('omara:get-webview-preload-path', () => getWebviewPreloadFileUrl());
 
 ipcMain.handle('omara:get-privacy-status', () => ({
-  easyListLoaded: Boolean(ghosteryEngine),
-  ruleCount: ghosteryRuleCount || 100,
+  easyListLoaded: isRustShieldActive(),
+  ruleCount: getRustShieldRuleCount() || 100,
   dnsProvider: activeDnsProvider,
   appVersion: app.getVersion(),
+  engine: isRustShieldActive() ? 'rust' : 'js',
 }));
 
 ipcMain.handle(
@@ -678,6 +588,7 @@ ipcMain.handle('omara:update-shield-config', (_event, nextConfig: DesktopShieldC
       : [],
     pausedHosts: Array.isArray(nextConfig?.pausedHosts) ? nextConfig.pausedHosts : [],
   };
+  syncRustShieldConfig(shieldConfig);
 });
 
 ipcMain.handle(
@@ -848,7 +759,7 @@ app.whenReady().then(() => {
   attachPrivacyControlsToSession(session.fromPartition(OMARA_EPHEMERAL_PARTITION));
   attachPrivacyControlsToSession(session.fromPartition(OMARA_AI_PARTITION));
 
-  void initGhosteryAdblockEngine();
+  void initRustAdblockEngine();
 
   createMainWindow();
 

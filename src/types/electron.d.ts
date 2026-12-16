@@ -47,6 +47,7 @@ export interface DesktopPrivacyStatus {
   ruleCount: number;
   dnsProvider: string;
   appVersion: string;
+  engine?: 'rust' | 'js';
 }
 
 export interface OmaraDesktopBridge {

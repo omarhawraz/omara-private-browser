@@ -18,6 +18,7 @@ files:
 asar: true
 asarUnpack:
   - dist-electron/webview-preload.cjs
+  - dist-electron/omara_shield_core.wasm
 
 win:
   icon: build/icon.ico

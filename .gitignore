@@ -10,3 +10,4 @@ build/icons/
 .DS_Store
 Thumbs.db
 rust-browser/target/
+rust-core/target/

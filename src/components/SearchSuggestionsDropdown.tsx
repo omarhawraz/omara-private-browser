@@ -129,12 +129,12 @@ export function useSearchSuggestions(
         });
     }
 
-    // Final bottom row: Ask Omara AI (Alt+Enter)
+    // Final bottom row: Ask Duck.ai (Alt+Enter)
     list.push({
       id: 'ask-ai',
       kind: 'ai',
       label: trimmed,
-      sublabel: 'Ask Omara AI',
+      sublabel: 'Ask Duck.ai',
       value: trimmed,
     });
 

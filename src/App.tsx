@@ -285,9 +285,10 @@ export default function App() {
   const [pendingAiPrompt, setPendingAiPrompt] = useState<{ text: string; nonce: number } | null>(
     null
   );
-  const [selectedAiProvider, setSelectedAiProvider] = useState<string>(() =>
-    loadLocalJson<string>(STORAGE_KEYS.aiProvider, 'duckai')
-  );
+  const [selectedAiProvider, setSelectedAiProvider] = useState<string>(() => {
+    const saved = loadLocalJson<string>(STORAGE_KEYS.aiProvider, 'duckai');
+    return !saved || saved === 'assistant' ? 'duckai' : saved;
+  });
   const [customAiProviders, setCustomAiProviders] = useState<CustomAiProvider[]>(() =>
     loadLocalJson<CustomAiProvider[]>(STORAGE_KEYS.customAiProviders, [])
   );
@@ -300,15 +301,10 @@ export default function App() {
   const handleAskAiFromSearch = useCallback((prompt: string) => {
     const clean = prompt.trim();
     if (!clean) return;
-    const isDesktop = Boolean(typeof window !== 'undefined' && window.omaraDesktop?.isDesktop);
-    if (!isDesktop) {
-      setSelectedAiProvider('assistant');
-    } else if (selectedAiProvider !== 'assistant' && selectedAiProvider !== 'duckai') {
-      setSelectedAiProvider('duckai');
-    }
+    setSelectedAiProvider('duckai');
     setPendingAiPrompt({ text: clean, nonce: Date.now() });
     setShowAiPanel(true);
-  }, [selectedAiProvider]);
+  }, []);
   const [showCommandPalette, setShowCommandPalette] = useState<boolean>(false);
   const [updateInfo, setUpdateInfo] = useState<DesktopUpdateCheckResult | null>(null);
   const bookmarkImportInputRef = useRef<HTMLInputElement>(null);
@@ -4410,9 +4406,6 @@ export default function App() {
             <AiSidePanel
               selectedProviderId={selectedAiProvider}
               customProviders={customAiProviders}
-              activeTabTitle={activeTab.title}
-              activeTabUrl={activeTab.url}
-              activeWebData={activeTab.kind === 'web' ? activeTab.webData : null}
               pendingPrompt={pendingAiPrompt}
               framed={hasOuterLayer}
               onSelectProvider={setSelectedAiProvider}
@@ -4423,8 +4416,6 @@ export default function App() {
                 setCustomAiProviders((prev) => prev.filter((p) => p.id !== id))
               }
               onOpenUrlInTab={(url) => openInNewTab(url)}
-              onSaveToWord={handleSaveAiToWord}
-              onExtractActivePageText={handleExtractActivePageText}
               onNotify={showToast}
               onClose={() => setShowAiPanel(false)}
             />

@@ -111,7 +111,7 @@ export default function CommandPalette({
         id: 'act-ai',
         section: 'Quick Actions',
         label: 'Toggle Omara AI Side Panel',
-        sublabel: 'Open Duck.ai, Page AI, ChatGPT, Claude, or Gemini',
+        sublabel: 'Open Duck.ai, Gemini, ChatGPT, Claude, Perplexity, or DeepSeek',
         icon: <Sparkles className="w-4 h-4 text-amber-500" />,
         run: onToggleAiPanel,
       },
