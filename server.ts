@@ -1238,6 +1238,34 @@ async function startServer() {
   }
 
   // Instant single-phrase / highlighted text translation endpoint
+  app.get('/api/suggest', async (req, res) => {
+    const q = String(req.query.q || '').trim();
+    if (!q || q.length > 120 || /^https?:\/\//i.test(q) || q.startsWith('omara://')) {
+      return res.json({ suggestions: [] });
+    }
+    try {
+      const resp = await fetch(
+        `https://duckduckgo.com/ac/?q=${encodeURIComponent(q)}&type=list`,
+        {
+          headers: {
+            'User-Agent':
+              'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+            Accept: 'application/json',
+            DNT: '1',
+          },
+        }
+      );
+      if (!resp.ok) return res.json({ suggestions: [] });
+      const data = (await resp.json()) as [string, string[]];
+      const suggestions = Array.isArray(data?.[1])
+        ? data[1].filter((s): s is string => typeof s === 'string').slice(0, 8)
+        : [];
+      return res.json({ suggestions });
+    } catch {
+      return res.json({ suggestions: [] });
+    }
+  });
+
   app.post('/api/translate/snippet', async (req, res) => {
     try {
       const text = typeof req.body?.text === 'string' ? req.body.text.trim().slice(0, 2000) : '';

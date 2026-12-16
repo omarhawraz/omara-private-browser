@@ -85,6 +85,7 @@ export interface OmaraDesktopBridge {
       source: string;
     } | null;
   }>;
+  getSearchSuggestions: (query: string) => Promise<string[]>;
   translateTexts: (
     texts: string[],
     targetCode: string

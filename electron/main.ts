@@ -18,7 +18,7 @@ import {
   resolveDoHServers,
   type DesktopShieldConfig,
 } from './adblock';
-import { runOmaraPrivateSearch } from './search';
+import { fetchPrivateSearchSuggestions, runOmaraPrivateSearch } from './search';
 import { translateTextBatch } from './translate';
 
 const OMARA_PARTITION = 'persist:omara';
@@ -677,6 +677,10 @@ ipcMain.handle(
     return runOmaraPrivateSearch(query, Boolean(familySafe));
   }
 );
+
+ipcMain.handle('omara:search-suggestions', async (_event, query: string) => {
+  return fetchPrivateSearchSuggestions(query);
+});
 
 ipcMain.handle(
   'omara:translate-texts',

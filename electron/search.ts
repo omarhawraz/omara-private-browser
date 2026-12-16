@@ -236,3 +236,37 @@ export async function runOmaraPrivateSearch(
     instantAnswer: wiki,
   };
 }
+
+export async function fetchPrivateSearchSuggestions(rawQuery: string): Promise<string[]> {
+  const query = rawQuery.trim();
+  if (!query || query.length > 120) return [];
+  if (/^https?:\/\//i.test(query) || query.startsWith('omara://')) return [];
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 3000);
+  try {
+    const resp = await globalThis.fetch(
+      `https://duckduckgo.com/ac/?q=${encodeURIComponent(query)}&type=list`,
+      {
+        method: 'GET',
+        signal: controller.signal,
+        headers: {
+          'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36',
+          Accept: 'application/json',
+          DNT: '1',
+        },
+      }
+    );
+    if (!resp.ok) return [];
+    const data = (await resp.json()) as [string, string[]];
+    if (!Array.isArray(data?.[1])) return [];
+    return data[1]
+      .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      .slice(0, 8);
+  } catch {
+    return [];
+  } finally {
+    clearTimeout(timer);
+  }
+}

@@ -6,9 +6,14 @@ import {
   Search,
   Settings,
   ShieldCheck,
+  X,
 } from 'lucide-react';
 import { SearchPageData } from '../types/browser';
 import OmaraLogo from './OmaraLogo';
+import SearchSuggestionsDropdown, {
+  type SuggestionRow,
+  useSearchSuggestions,
+} from './SearchSuggestionsDropdown';
 
 interface SearchResultsViewProps {
   loading: boolean;
@@ -16,6 +21,7 @@ interface SearchResultsViewProps {
   data: SearchPageData | null;
   onNavigate: (input: string) => void;
   onOpenSearchSettings?: () => void;
+  onAskAi?: (prompt: string) => void;
 }
 
 export default function SearchResultsView({
@@ -24,16 +30,41 @@ export default function SearchResultsView({
   data,
   onNavigate,
   onOpenSearchSettings,
+  onAskAi,
 }: SearchResultsViewProps) {
   const [draft, setDraft] = useState(data?.query || '');
+  const [focused, setFocused] = useState(false);
+  const [selectedIdx, setSelectedIdx] = useState(-1);
+
+  const suggestions = useSearchSuggestions(draft, focused);
 
   useEffect(() => {
     if (data?.query) setDraft(data.query);
   }, [data?.query]);
 
+  useEffect(() => {
+    setSelectedIdx(-1);
+  }, [draft]);
+
+  const handleSelectRow = (row: SuggestionRow) => {
+    setFocused(false);
+    setSelectedIdx(-1);
+    if (row.kind === 'ai') {
+      onAskAi?.(row.value);
+      return;
+    }
+    setDraft(row.value);
+    onNavigate(row.value);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (selectedIdx >= 0 && suggestions[selectedIdx]) {
+      handleSelectRow(suggestions[selectedIdx]);
+      return;
+    }
     if (!draft.trim()) return;
+    setFocused(false);
     onNavigate(draft.trim());
   };
 
@@ -70,16 +101,55 @@ export default function SearchResultsView({
           )}
         </div>
 
-        <form onSubmit={handleSubmit} className="flex items-center gap-2">
-          <div className="flex-1 flex items-center gap-2.5 bg-white dark:bg-[#24201c] border border-stone-200 dark:border-stone-800 rounded-2xl px-4 py-2.5 shadow-xs focus-within:border-amber-600 dark:focus-within:border-amber-500">
+        <form onSubmit={handleSubmit} className="relative flex items-center gap-2">
+          <div className="relative flex-1 flex items-center gap-2.5 bg-white dark:bg-[#24201c] border border-stone-200 dark:border-stone-800 rounded-2xl px-4 py-2.5 shadow-xs focus-within:border-amber-600 dark:focus-within:border-amber-500">
             <Search className="w-4 h-4 text-stone-400 shrink-0" />
             <input
               type="text"
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setTimeout(() => setFocused(false), 120)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                setFocused(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.altKey && e.key === 'Enter' && draft.trim()) {
+                  e.preventDefault();
+                  setFocused(false);
+                  onAskAi?.(draft.trim());
+                } else if (e.key === 'ArrowDown' && suggestions.length > 0) {
+                  e.preventDefault();
+                  setSelectedIdx((i) => (i + 1) % suggestions.length);
+                } else if (e.key === 'ArrowUp' && suggestions.length > 0) {
+                  e.preventDefault();
+                  setSelectedIdx((i) => (i <= 0 ? suggestions.length - 1 : i - 1));
+                } else if (e.key === 'Escape') {
+                  setFocused(false);
+                }
+              }}
               placeholder="Search privately with Omara Search..."
               className="flex-1 bg-transparent text-sm text-neutral-900 dark:text-neutral-100 focus:outline-none"
             />
+            {draft && (
+              <button
+                type="button"
+                onClick={() => setDraft('')}
+                aria-label="Clear search"
+                className="p-1 rounded-md text-stone-400 hover:text-stone-700 dark:hover:text-stone-200 cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+            {focused && (
+              <SearchSuggestionsDropdown
+                query={draft}
+                rows={suggestions}
+                selectedIndex={selectedIdx}
+                onHoverIndex={setSelectedIdx}
+                onSelectRow={handleSelectRow}
+              />
+            )}
           </div>
           <button
             type="submit"

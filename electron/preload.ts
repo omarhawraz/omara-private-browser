@@ -69,6 +69,8 @@ const omaraDesktopApi = {
       source: string;
     } | null;
   }> => ipcRenderer.invoke('omara:private-search', query, Boolean(familySafe)),
+  getSearchSuggestions: (query: string): Promise<string[]> =>
+    ipcRenderer.invoke('omara:search-suggestions', query),
   translateTexts: (
     texts: string[],
     targetCode: string

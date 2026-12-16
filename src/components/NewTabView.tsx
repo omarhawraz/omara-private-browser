@@ -29,6 +29,10 @@ import {
 } from '../types/browser';
 import { BROWSER_FOCUS_PROFILES } from '../utils/storage';
 import OmaraLogo from './OmaraLogo';
+import SearchSuggestionsDropdown, {
+  type SuggestionRow,
+  useSearchSuggestions,
+} from './SearchSuggestionsDropdown';
 
 interface NewTabViewProps {
   stats: SessionShieldStats;
@@ -39,6 +43,7 @@ interface NewTabViewProps {
   ephemeral: boolean;
   layout: BrowserLayoutConfig;
   onNavigate: (input: string) => void;
+  onAskAi?: (prompt: string) => void;
   onOpenFiles: (files: FileList) => void;
   onUpdateBookmarks: (next: BookmarkItem[]) => void;
   onOpenCustomize: () => void;
@@ -96,16 +101,22 @@ export default function NewTabView({
   ephemeral,
   layout,
   onNavigate,
+  onAskAi,
   onOpenFiles,
   onUpdateBookmarks,
   onOpenCustomize,
 }: NewTabViewProps) {
   const [query, setQuery] = useState('');
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [selectedSuggestionIdx, setSelectedSuggestionIdx] = useState(-1);
   const [dragOver, setDragOver] = useState(false);
   const [addingFavorite, setAddingFavorite] = useState(false);
   const [favTitle, setFavTitle] = useState('');
   const [favUrl, setFavUrl] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  const suggestions = useSearchSuggestions(query, searchFocused, bookmarks, recentHistory);
 
   const totalBlocked = stats.adsBlocked + stats.trackersBlocked + stats.cookieNagsRemoved;
   const hasCustomBg = Boolean(layout.customBackgroundImage?.trim());
@@ -115,9 +126,30 @@ export default function NewTabView({
   );
   const FocusIcon = activeFocusProfile ? FOCUS_BADGE_ICONS[activeFocusProfile.id] : undefined;
 
+  const handleSelectSuggestion = (row: SuggestionRow) => {
+    setSearchFocused(false);
+    setSelectedSuggestionIdx(-1);
+    if (row.kind === 'ai') {
+      if (onAskAi) {
+        onAskAi(row.value);
+      } else {
+        onNavigate(row.value);
+      }
+      return;
+    }
+    setQuery(row.value);
+    onNavigate(row.value);
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (selectedSuggestionIdx >= 0 && selectedSuggestionIdx < suggestions.length) {
+      handleSelectSuggestion(suggestions[selectedSuggestionIdx]);
+      return;
+    }
     if (!query.trim()) return;
+    setSearchFocused(false);
+    setSelectedSuggestionIdx(-1);
     onNavigate(query.trim());
   };
 
@@ -228,27 +260,77 @@ export default function NewTabView({
           </div>
 
           {/* Crisp Native Search Box styled with Omara Warm Sand focus */}
-          <form onSubmit={handleSubmit} className="mt-6 sm:mt-7">
+          <form onSubmit={handleSubmit} className="relative mt-6 sm:mt-7">
             <div
               style={{
                 backgroundColor: hasCustomBg
                   ? 'rgba(255, 255, 255, 0.94)'
                   : 'var(--omara-ntp-surface)',
               }}
-              className="flex items-center gap-2 rounded-xl pl-4 pr-1.5 py-1.5 border border-black/12 dark:border-white/12 shadow-xs focus-within:border-[var(--omara-accent)] focus-within:ring-2 focus-within:ring-[var(--omara-accent-soft)] transition-all"
+              className="flex items-center gap-1.5 rounded-xl pl-4 pr-1.5 py-1.5 border border-black/12 dark:border-white/12 shadow-xs focus-within:border-[var(--omara-accent)] focus-within:ring-2 focus-within:ring-[var(--omara-accent-soft)] transition-all"
             >
               <input
+                ref={searchInputRef}
                 type="text"
                 value={query}
-                onChange={(e) => setQuery(e.target.value)}
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => window.setTimeout(() => setSearchFocused(false), 120)}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setSelectedSuggestionIdx(-1);
+                }}
+                onKeyDown={(e) => {
+                  if (e.altKey && e.key === 'Enter' && query.trim()) {
+                    e.preventDefault();
+                    setSearchFocused(false);
+                    setSelectedSuggestionIdx(-1);
+                    if (onAskAi) {
+                      onAskAi(query.trim());
+                    } else {
+                      onNavigate(query.trim());
+                    }
+                    return;
+                  }
+                  if (!suggestions.length) return;
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setSelectedSuggestionIdx((prev) =>
+                      prev < suggestions.length - 1 ? prev + 1 : 0
+                    );
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setSelectedSuggestionIdx((prev) =>
+                      prev > 0 ? prev - 1 : suggestions.length - 1
+                    );
+                  } else if (e.key === 'Escape') {
+                    setSearchFocused(false);
+                    setSelectedSuggestionIdx(-1);
+                  }
+                }}
                 placeholder="Search privately or enter address"
                 aria-label="Search privately or enter address"
+                autoComplete="off"
                 className={`flex-1 min-w-0 bg-transparent text-sm sm:text-[15px] py-1.5 focus:outline-none ${
                   hasCustomBg
                     ? 'text-neutral-900 placeholder:text-neutral-500'
                     : 'text-neutral-900 dark:text-neutral-100 placeholder:text-neutral-400 dark:placeholder:text-neutral-500'
                 }`}
               />
+              {query.length > 0 && (
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setQuery('');
+                    setSelectedSuggestionIdx(-1);
+                    searchInputRef.current?.focus();
+                  }}
+                  aria-label="Clear search"
+                  className="p-1.5 rounded-lg text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200 hover:bg-black/5 dark:hover:bg-white/10 transition-colors cursor-pointer shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
               <button
                 type="submit"
                 aria-label="Search"
@@ -257,6 +339,16 @@ export default function NewTabView({
                 <Search className="w-4 h-4" />
               </button>
             </div>
+
+            {searchFocused && suggestions.length > 0 && (
+              <SearchSuggestionsDropdown
+                query={query}
+                rows={suggestions}
+                selectedIndex={selectedSuggestionIdx}
+                onHoverIndex={setSelectedSuggestionIdx}
+                onSelectRow={handleSelectSuggestion}
+              />
+            )}
           </form>
 
           {/* Compact Square Favorites Grid */}

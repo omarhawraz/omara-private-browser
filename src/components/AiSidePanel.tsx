@@ -163,6 +163,7 @@ interface AiSidePanelProps {
   activeTabTitle: string;
   activeTabUrl: string;
   activeWebData: WebPageData | null;
+  pendingPrompt?: { text: string; nonce: number } | null;
   framed?: boolean;
   onSelectProvider: (id: string) => void;
   onAddCustomProvider: (provider: CustomAiProvider) => void;
@@ -269,6 +270,7 @@ export default function AiSidePanel({
   activeTabTitle,
   activeTabUrl,
   activeWebData,
+  pendingPrompt,
   framed = true,
   onSelectProvider,
   onAddCustomProvider,
@@ -307,12 +309,14 @@ export default function AiSidePanel({
   const [streaming, setStreaming] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState<Record<string, number>>({});
+  const [providerUrlOverrides, setProviderUrlOverrides] = useState<Record<string, string>>({});
   const [mountedWebProviders, setMountedWebProviders] = useState<string[]>(() =>
     selectedProviderId && selectedProviderId !== 'assistant' ? [selectedProviderId] : ['duckai']
   );
 
   const abortRef = useRef<AbortController | null>(null);
   const scrollEndRef = useRef<HTMLDivElement>(null);
+  const lastHandledPromptNonceRef = useRef<number>(0);
 
   const allProviders = useMemo<BuiltInAiProvider[]>(() => {
     const customMapped: BuiltInAiProvider[] = customProviders.map((cp) => {
@@ -350,6 +354,29 @@ export default function AiSidePanel({
       );
     }
   }, [activeProvider.id, activeProvider.mode]);
+
+  useEffect(() => {
+    if (!pendingPrompt?.text || pendingPrompt.nonce === lastHandledPromptNonceRef.current) return;
+    lastHandledPromptNonceRef.current = pendingPrompt.nonce;
+    const text = pendingPrompt.text.trim();
+    if (!text) return;
+
+    if (activeProvider.mode === 'assistant') {
+      setDraft(text);
+    } else if (activeProvider.id === 'duckai' && isDesktopApp) {
+      setProviderUrlOverrides((prev) => ({
+        ...prev,
+        duckai: `https://duckduckgo.com/?q=${encodeURIComponent(text)}&ia=chat&duckai=1`,
+      }));
+      setReloadNonce((prev) => ({
+        ...prev,
+        duckai: (prev.duckai || 0) + 1,
+      }));
+    } else {
+      navigator.clipboard?.writeText(text).catch(() => {});
+      onNotify(`Prompt copied for ${activeProvider.name}: "${text.slice(0, 48)}"`);
+    }
+  }, [pendingPrompt, activeProvider.id, activeProvider.mode, activeProvider.name, isDesktopApp, onNotify]);
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -932,7 +959,7 @@ export default function AiSidePanel({
                   className={`flex-1 min-h-0 w-full ${isVisible ? 'flex flex-col' : 'hidden'}`}
                 >
                   {React.createElement('webview', {
-                    src: provider.url,
+                    src: providerUrlOverrides[provider.id] || provider.url,
                     partition: 'persist:omara-ai',
                     allowpopups: 'true',
                     style: { width: '100%', height: '100%', flex: 1, display: 'flex' },

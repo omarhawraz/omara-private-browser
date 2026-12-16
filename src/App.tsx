@@ -127,6 +127,10 @@ import OmaraLogo from './components/OmaraLogo';
 import TabSearchPopover from './components/TabSearchPopover';
 import AiSidePanel, { BUILT_IN_AI_PROVIDERS } from './components/AiSidePanel';
 import CommandPalette from './components/CommandPalette';
+import SearchSuggestionsDropdown, {
+  type SuggestionRow,
+  useSearchSuggestions,
+} from './components/SearchSuggestionsDropdown';
 import { buildThemeCssVars, resolveBrowserTheme } from './utils/browserTheme';
 import { parseBookmarksHtml } from './utils/bookmarkImport';
 import type { DesktopUpdateCheckResult } from './types/electron';
@@ -260,6 +264,8 @@ export default function App() {
   const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0].id);
   const [tabTransition, setTabTransition] = useState<'idle' | 'forward' | 'backward' | 'new'>('idle');
   const [addressDraft, setAddressDraft] = useState<string>('');
+  const [omniboxFocused, setOmniboxFocused] = useState<boolean>(false);
+  const [omniboxSelectedIdx, setOmniboxSelectedIdx] = useState<number>(-1);
   const [openPopover, setOpenPopover] = useState<
     | 'shields'
     | 'vpn'
@@ -275,12 +281,33 @@ export default function App() {
   >(null);
   const [showCustomizePanel, setShowCustomizePanel] = useState<boolean>(false);
   const [showAiPanel, setShowAiPanel] = useState<boolean>(false);
+  const [pendingAiPrompt, setPendingAiPrompt] = useState<{ text: string; nonce: number } | null>(
+    null
+  );
   const [selectedAiProvider, setSelectedAiProvider] = useState<string>(() =>
     loadLocalJson<string>(STORAGE_KEYS.aiProvider, 'duckai')
   );
   const [customAiProviders, setCustomAiProviders] = useState<CustomAiProvider[]>(() =>
     loadLocalJson<CustomAiProvider[]>(STORAGE_KEYS.customAiProviders, [])
   );
+  const omniboxSuggestions = useSearchSuggestions(
+    addressDraft,
+    omniboxFocused,
+    bookmarks,
+    historyEntries
+  );
+  const handleAskAiFromSearch = useCallback((prompt: string) => {
+    const clean = prompt.trim();
+    if (!clean) return;
+    const isDesktop = Boolean(typeof window !== 'undefined' && window.omaraDesktop?.isDesktop);
+    if (!isDesktop) {
+      setSelectedAiProvider('assistant');
+    } else if (selectedAiProvider !== 'assistant' && selectedAiProvider !== 'duckai') {
+      setSelectedAiProvider('duckai');
+    }
+    setPendingAiPrompt({ text: clean, nonce: Date.now() });
+    setShowAiPanel(true);
+  }, [selectedAiProvider]);
   const [showCommandPalette, setShowCommandPalette] = useState<boolean>(false);
   const [updateInfo, setUpdateInfo] = useState<DesktopUpdateCheckResult | null>(null);
   const bookmarkImportInputRef = useRef<HTMLInputElement>(null);
@@ -2966,12 +2993,26 @@ export default function App() {
       <form
         onSubmit={(e) => {
           e.preventDefault();
+          if (omniboxSelectedIdx >= 0 && omniboxSelectedIdx < omniboxSuggestions.length) {
+            const chosen = omniboxSuggestions[omniboxSelectedIdx];
+            setOmniboxFocused(false);
+            setOmniboxSelectedIdx(-1);
+            omniboxRef.current?.blur();
+            if (chosen.kind === 'ai') {
+              handleAskAiFromSearch(chosen.value);
+            } else {
+              executeNavigation(activeTab.id, chosen.value);
+            }
+            return;
+          }
           if (addressDraft.trim()) {
+            setOmniboxFocused(false);
+            setOmniboxSelectedIdx(-1);
             executeNavigation(activeTab.id, addressDraft.trim());
             omniboxRef.current?.blur();
           }
         }}
-        className={`flex-1 min-w-0 flex items-center gap-1.5 md:gap-2 omara-omnibox rounded-lg px-2.5 min-h-[38px] md:min-h-0 ${
+        className={`relative flex-1 min-w-0 flex items-center gap-1.5 md:gap-2 omara-omnibox rounded-lg px-2.5 min-h-[38px] md:min-h-0 ${
           layout.density === 'compact' ? 'py-1' : 'py-1.5'
         } transition-all`}
       >
@@ -3002,14 +3043,63 @@ export default function App() {
           ref={omniboxRef}
           type="text"
           value={addressDraft}
-          onChange={(e) => setAddressDraft(e.target.value)}
+          onFocus={() => setOmniboxFocused(true)}
+          onBlur={() => window.setTimeout(() => setOmniboxFocused(false), 120)}
+          onChange={(e) => {
+            setAddressDraft(e.target.value);
+            setOmniboxSelectedIdx(-1);
+          }}
+          onKeyDown={(e) => {
+            if (e.altKey && e.key === 'Enter' && addressDraft.trim()) {
+              e.preventDefault();
+              setOmniboxFocused(false);
+              setOmniboxSelectedIdx(-1);
+              omniboxRef.current?.blur();
+              handleAskAiFromSearch(addressDraft.trim());
+              return;
+            }
+            if (!omniboxSuggestions.length) return;
+            if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setOmniboxSelectedIdx((prev) =>
+                prev < omniboxSuggestions.length - 1 ? prev + 1 : 0
+              );
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setOmniboxSelectedIdx((prev) =>
+                prev > 0 ? prev - 1 : omniboxSuggestions.length - 1
+              );
+            } else if (e.key === 'Escape') {
+              setOmniboxFocused(false);
+              setOmniboxSelectedIdx(-1);
+            }
+          }}
           placeholder="Search privately or enter address"
           aria-label="Address bar"
+          autoComplete="off"
           style={{ color: 'var(--omara-toolbar-text)' }}
           className="flex-1 min-w-0 bg-transparent text-[14px] md:text-[13px] placeholder:opacity-55 focus:outline-none"
         />
 
-        {activeTab.kind === 'web' && activeTab.webData && (
+        {omniboxFocused && addressDraft.length > 0 && (
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              setAddressDraft('');
+              setOmniboxSelectedIdx(-1);
+              omniboxRef.current?.focus();
+            }}
+            aria-label="Clear address bar"
+            style={{ color: 'var(--omara-toolbar-muted)' }}
+            className="p-1 rounded-md omara-chrome-btn transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+
+        {activeTab.kind === 'web' &&
+          (isDesktopApp ? activeTab.url.startsWith('http') : Boolean(activeTab.webData)) && (
           <button
             type="button"
             onClick={() => setOpenPopover((p) => (p === 'translate' ? null : 'translate'))}
@@ -3057,6 +3147,26 @@ export default function App() {
           >
             <Star className={`w-4 h-4 md:w-3.5 md:h-3.5 ${isBookmarked ? 'fill-current' : ''}`} />
           </button>
+        )}
+
+        {omniboxFocused && omniboxSuggestions.length > 0 && (
+          <SearchSuggestionsDropdown
+            query={addressDraft}
+            rows={omniboxSuggestions}
+            selectedIndex={omniboxSelectedIdx}
+            anchorBottom={isBottomToolbar}
+            onHoverIndex={setOmniboxSelectedIdx}
+            onSelectRow={(row: SuggestionRow) => {
+              setOmniboxFocused(false);
+              setOmniboxSelectedIdx(-1);
+              omniboxRef.current?.blur();
+              if (row.kind === 'ai') {
+                handleAskAiFromSearch(row.value);
+              } else {
+                executeNavigation(activeTab.id, row.value);
+              }
+            }}
+          />
         )}
       </form>
 
@@ -3684,6 +3794,7 @@ export default function App() {
           ephemeral={ephemeral}
           layout={layout}
           onNavigate={(input) => executeNavigation(activeTab.id, input)}
+          onAskAi={handleAskAiFromSearch}
           onOpenFiles={handleOpenLocalFiles}
           onUpdateBookmarks={setBookmarks}
           onOpenCustomize={() => setShowCustomizePanel(true)}
@@ -3730,6 +3841,7 @@ export default function App() {
           error={activeTab.error}
           data={activeTab.searchData}
           onNavigate={(input) => executeNavigation(activeTab.id, input)}
+          onAskAi={handleAskAiFromSearch}
           onOpenSearchSettings={() => executeNavigation(activeTab.id, 'omara://settings')}
         />
       )}
@@ -4187,6 +4299,7 @@ export default function App() {
               activeTabTitle={activeTab.title}
               activeTabUrl={activeTab.url}
               activeWebData={activeTab.kind === 'web' ? activeTab.webData : null}
+              pendingPrompt={pendingAiPrompt}
               framed={hasOuterLayer}
               onSelectProvider={setSelectedAiProvider}
               onAddCustomProvider={(provider) =>
