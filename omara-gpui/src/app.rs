@@ -44,20 +44,56 @@ actions!(
 );
 
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("secondary-t", NewTab, None),
-        KeyBinding::new("secondary-w", CloseTab, None),
-        KeyBinding::new("secondary-l", FocusOmnibox, None),
-        KeyBinding::new("secondary-r", ReloadPage, None),
+    #[cfg(target_os = "macos")]
+    let bindings = [
+        KeyBinding::new("cmd-t", NewTab, None),
+        KeyBinding::new("cmd-w", CloseTab, None),
+        KeyBinding::new("cmd-l", FocusOmnibox, None),
+        KeyBinding::new("cmd-r", ReloadPage, None),
         KeyBinding::new("f5", ReloadPage, None),
-        KeyBinding::new("secondary-j", OpenDownloads, None),
-        KeyBinding::new("secondary-h", OpenHistory, None),
-        KeyBinding::new("secondary-,", OpenSettings, None),
-        KeyBinding::new("secondary-=", ZoomIn, None),
-        KeyBinding::new("secondary--", ZoomOut, None),
-        KeyBinding::new("secondary-0", ZoomReset, None),
+        KeyBinding::new("cmd-j", OpenDownloads, None),
+        KeyBinding::new("cmd-h", OpenHistory, None),
+        KeyBinding::new("cmd-,", OpenSettings, None),
+        KeyBinding::new("cmd-=", ZoomIn, None),
+        KeyBinding::new("cmd--", ZoomOut, None),
+        KeyBinding::new("cmd-0", ZoomReset, None),
         KeyBinding::new("escape", DismissOverlay, None),
-    ]);
+    ];
+
+    #[cfg(not(target_os = "macos"))]
+    let bindings = [
+        KeyBinding::new("ctrl-t", NewTab, None),
+        KeyBinding::new("ctrl-w", CloseTab, None),
+        KeyBinding::new("ctrl-l", FocusOmnibox, None),
+        KeyBinding::new("ctrl-r", ReloadPage, None),
+        KeyBinding::new("f5", ReloadPage, None),
+        KeyBinding::new("ctrl-j", OpenDownloads, None),
+        KeyBinding::new("ctrl-h", OpenHistory, None),
+        KeyBinding::new("ctrl-,", OpenSettings, None),
+        KeyBinding::new("ctrl-=", ZoomIn, None),
+        KeyBinding::new("ctrl--", ZoomOut, None),
+        KeyBinding::new("ctrl-0", ZoomReset, None),
+        KeyBinding::new("escape", DismissOverlay, None),
+    ];
+
+    cx.bind_keys(bindings);
+}
+
+#[cfg(test)]
+mod keybinding_tests {
+    use super::*;
+
+    #[test]
+    fn all_keybindings_parse_without_panicking() {
+        let keys = [
+            "ctrl-t", "ctrl-w", "ctrl-l", "ctrl-r", "f5", "ctrl-j", "ctrl-h", "ctrl-,", "ctrl-=",
+            "ctrl--", "ctrl-0", "cmd-t", "cmd-w", "cmd-l", "cmd-r", "cmd-j", "cmd-h", "cmd-,",
+            "cmd-=", "cmd--", "cmd-0", "escape",
+        ];
+        for k in keys {
+            let _ = KeyBinding::new(k, NewTab, None);
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

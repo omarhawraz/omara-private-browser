@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g., v2.0.0)'
+        description: 'Release tag (e.g., v2.0.1)'
         required: false
-        default: 'v2.0.0'
+        default: 'v2.0.1'
 
 permissions:
   contents: write
@@ -61,7 +61,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=${{ github.event.inputs.release_tag || 'v2.0.0' }}" >> "$GITHUB_OUTPUT"
+            echo "tag=${{ github.event.inputs.release_tag || 'v2.0.1' }}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Upload Windows installers to GitHub Release
@@ -112,7 +112,7 @@ jobs:
           cp build/icon.png pkg/usr/share/icons/hicolor/256x256/apps/omara-private-browser.png
           cat <<'EOF' > pkg/DEBIAN/control
           Package: omara-private-browser
-          Version: 2.0.0
+          Version: 2.0.1
           Section: web
           Priority: optional
           Architecture: amd64
@@ -129,7 +129,7 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=${{ github.event.inputs.release_tag || 'v2.0.0' }}" >> "$GITHUB_OUTPUT"
+            echo "tag=${{ github.event.inputs.release_tag || 'v2.0.1' }}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Upload Linux installer to GitHub Release
