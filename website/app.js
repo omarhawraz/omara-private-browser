@@ -67,10 +67,12 @@
       if (!release || !Array.isArray(release.assets) || release.assets.length === 0) return;
 
       const findAsset = (pred) => release.assets.find((a) => a && a.name && pred(a.name.toLowerCase()));
-      const winAsset = findAsset((n) => n.endsWith('.exe'));
+      const winAsset =
+        findAsset((n) => n.endsWith('.exe') && n.includes('setup')) ||
+        findAsset((n) => n.endsWith('.exe'));
       const macArmAsset = findAsset((n) => n.endsWith('.dmg') && n.includes('arm64'));
       const macAnyAsset = macArmAsset || findAsset((n) => n.endsWith('.dmg'));
-      const linuxAsset = findAsset((n) => n.endsWith('.appimage')) || findAsset((n) => n.endsWith('.deb'));
+      const linuxAsset = findAsset((n) => n.endsWith('.deb')) || findAsset((n) => n.endsWith('.appimage'));
 
       const directByOs = {
         windows: winAsset?.browser_download_url || RELEASES_URL,

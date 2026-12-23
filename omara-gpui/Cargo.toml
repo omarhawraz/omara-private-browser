@@ -1,0 +1,33 @@
+[package]
+name = "omara-browser"
+version = "2.0.0"
+edition = "2021"
+description = "Omara Private Browser 2.0 — 120 FPS Rust + GPUI privacy browser with native OS WebView and built-in Rust EasyList shield."
+license = "MIT"
+build = "build.rs"
+
+[[bin]]
+name = "omara-browser"
+path = "src/main.rs"
+
+[dependencies]
+gpui-kit = "1.1.0"
+gpui-webview = "1.1.0"
+wry = "0.57"
+omara-shield-core = { path = "../rust-core" }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+url = "2.5"
+dirs = "5.0"
+chrono = { version = "0.4", features = ["clock"] }
+open = "5.3"
+
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

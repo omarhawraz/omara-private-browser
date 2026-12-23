@@ -2,7 +2,7 @@
   "name": "omara-private-browser",
   "productName": "Omara Private Browser",
   "private": true,
-  "version": "1.6.0",
+  "version": "2.0.0",
   "description": "A zero-login Chromium privacy browser with a compiled Rust adblock & privacy core, VPN routing controls, and offline Excel & Word workspaces.",
   "author": {
     "name": "Omar Hawraz",

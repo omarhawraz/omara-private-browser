@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=Omara Private Browser
+Comment=120 FPS Rust + GPUI Private Browser with built-in Rust Ad & Tracker Shield
+Exec=/usr/bin/omara-browser %U
+Icon=omara-private-browser
+Terminal=false
+Type=Application
+Categories=Network;WebBrowser;
+MimeType=text/html;text/xml;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupNotify=true

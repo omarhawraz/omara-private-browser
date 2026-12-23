@@ -11,3 +11,6 @@ build/icons/
 Thumbs.db
 rust-browser/target/
 rust-core/target/
+omara-gpui/target/
+omara-gpui/installer/*.exe
+

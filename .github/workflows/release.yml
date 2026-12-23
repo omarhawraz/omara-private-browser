@@ -7,50 +7,40 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Release tag (e.g., v1.0.1)'
+        description: 'Release tag (e.g., v2.0.0)'
         required: false
-        default: 'v1.0.1'
+        default: 'v2.0.0'
 
 permissions:
   contents: write
 
 jobs:
-  build:
-    name: Build & Publish ${{ matrix.os_name }} installer
-    runs-on: ${{ matrix.runs_on }}
-    timeout-minutes: 25
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os_name: Windows
-            runs_on: windows-latest
-            build_cmd: npm run dist:win
-          - os_name: Linux
-            runs_on: ubuntu-latest
-            build_cmd: npm run dist:linux
-          - os_name: macOS
-            runs_on: macos-15
-            build_cmd: npm run dist:mac
-
+  build-windows:
+    name: Build & Publish Windows Installer (Rust + GPUI)
+    runs-on: windows-latest
+    timeout-minutes: 35
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
         with:
-          node-version: 22
-          cache: npm
+          workspaces: omara-gpui -> target
 
-      - name: Set up Rust wasm32 target
-        run: rustup target add wasm32-unknown-unknown
+      - name: Build Omara 2.0 (Rust + GPUI)
+        run: cargo build --release --manifest-path omara-gpui/Cargo.toml
 
-      - name: Install dependencies
-        run: npm install
-
-      - name: Build installer
-        run: ${{ matrix.build_cmd }}
+      - name: Package Windows Setup (.exe) via NSIS
+        shell: bash
+        run: |
+          mkdir -p release
+          makensis omara-gpui/installer/windows.nsi
+          cp omara-gpui/installer/Omara-Private-Browser-Setup.exe release/Omara-Private-Browser-Setup.exe
+          cp omara-gpui/target/release/omara-browser.exe release/Omara-Private-Browser-Portable.exe
 
       - name: Determine release tag
         id: tag
@@ -59,19 +49,133 @@ jobs:
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
             echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
           else
-            echo "tag=${{ github.event.inputs.release_tag || 'v1.0.1' }}" >> "$GITHUB_OUTPUT"
+            echo "tag=${{ github.event.inputs.release_tag || 'v2.0.0' }}" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Upload installer to GitHub Release
+      - name: Upload Windows installers to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.tag.outputs.tag }}
-          name: Omara Private Browser ${{ steps.tag.outputs.tag }}
+          name: Omara Private Browser ${{ steps.tag.outputs.tag }} (Rust + GPUI)
           make_latest: true
           files: |
-            release/*.exe
-            release/*.dmg
-            release/*.AppImage
-            release/*.deb
+            release/Omara-Private-Browser-Setup.exe
+            release/Omara-Private-Browser-Portable.exe
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-linux:
+    name: Build & Publish Linux Installer (Rust + GPUI)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install Linux GPUI & WebKitGTK dev libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libwayland-dev \
+            libvulkan-dev libasound2-dev libsoup-3.0-dev pkg-config cmake clang libclang-dev
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: omara-gpui -> target
+
+      - name: Build Omara 2.0 (Rust + GPUI)
+        run: cargo build --release --manifest-path omara-gpui/Cargo.toml
+
+      - name: Package Linux .deb installer
+        run: |
+          mkdir -p release pkg/DEBIAN pkg/usr/bin pkg/usr/share/applications pkg/usr/share/icons/hicolor/256x256/apps
+          cp omara-gpui/target/release/omara-browser pkg/usr/bin/omara-browser
+          chmod 755 pkg/usr/bin/omara-browser
+          cp omara-gpui/installer/omara-private-browser.desktop pkg/usr/share/applications/omara-private-browser.desktop
+          cp build/icon.png pkg/usr/share/icons/hicolor/256x256/apps/omara-private-browser.png
+          cat <<'EOF' > pkg/DEBIAN/control
+          Package: omara-private-browser
+          Version: 2.0.0
+          Section: web
+          Priority: optional
+          Architecture: amd64
+          Depends: libgtk-3-0, libwebkit2gtk-4.1-0, libxkbcommon0, libxkbcommon-x11-0, libvulkan1
+          Maintainer: Omar Hawraz <omara-browser@users.noreply.github.com>
+          Description: Omara Private Browser 2.0 — 120 FPS Rust + GPUI privacy browser with native OS WebView and built-in Rust EasyList shield.
+          EOF
+          dpkg-deb --build pkg release/Omara-Private-Browser-amd64.deb
+
+      - name: Determine release tag
+        id: tag
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ github.event.inputs.release_tag || 'v2.0.0' }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload Linux installer to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: Omara Private Browser ${{ steps.tag.outputs.tag }} (Rust + GPUI)
+          make_latest: true
+          files: |
+            release/Omara-Private-Browser-amd64.deb
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  build-macos:
+    name: Build & Publish macOS Installer (Rust + GPUI)
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: omara-gpui -> target
+
+      - name: Build Omara 2.0 (Rust + GPUI)
+        run: cargo build --release --manifest-path omara-gpui/Cargo.toml
+
+      - name: Package macOS .app & .dmg
+        run: |
+          mkdir -p release "dmg-root/Omara Private Browser.app/Contents/MacOS" "dmg-root/Omara Private Browser.app/Contents/Resources"
+          cp omara-gpui/target/release/omara-browser "dmg-root/Omara Private Browser.app/Contents/MacOS/omara-browser"
+          chmod +x "dmg-root/Omara Private Browser.app/Contents/MacOS/omara-browser"
+          cp omara-gpui/installer/Info.plist "dmg-root/Omara Private Browser.app/Contents/Info.plist"
+          ln -s /Applications dmg-root/Applications
+          hdiutil create -volname "Omara Private Browser" -srcfolder dmg-root -ov -format UDZO release/Omara-Private-Browser-arm64.dmg
+
+      - name: Determine release tag
+        id: tag
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            echo "tag=${GITHUB_REF#refs/tags/}" >> "$GITHUB_OUTPUT"
+          else
+            echo "tag=${{ github.event.inputs.release_tag || 'v2.0.0' }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Upload macOS installer to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.tag.outputs.tag }}
+          name: Omara Private Browser ${{ steps.tag.outputs.tag }} (Rust + GPUI)
+          make_latest: true
+          files: |
+            release/Omara-Private-Browser-arm64.dmg
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
