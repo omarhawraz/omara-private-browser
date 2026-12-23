@@ -10,9 +10,8 @@ mod theme;
 mod webview_host;
 
 use app::{bind_keys, OmaraBrowserView};
-use gpui_kit::{
-    px, size, AppContext as _, Bounds, TaskExt as _, TitlebarOptions, WindowBounds, WindowOptions,
-};
+use gpui_kit::component::TitleBar;
+use gpui_kit::{px, size, AppContext as _, Bounds, TaskExt as _, WindowBounds, WindowOptions};
 
 fn install_crash_logger() {
     let default_hook = std::panic::take_hook();
@@ -44,11 +43,7 @@ fn main() {
         let bounds = Bounds::centered(None, size(px(1360.0), px(860.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions {
-                title: Some("Omara Private Browser".into()),
-                ..Default::default()
-            }),
-            ..Default::default()
+            ..TitleBar::window_options()
         };
 
         gpui_kit::open_window(options, cx, |window, cx| {

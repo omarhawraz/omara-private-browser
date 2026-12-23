@@ -14,6 +14,7 @@ use crate::theme::OmaraPalette;
 use crate::webview_host::{create_tab_webview, SwipeDirection, WebViewEvent};
 use chrono::Utc;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::TitleBar;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     actions, div, img, px, rgb, rgba, svg, App, AppContext as _, Context, Entity, FocusHandle,
@@ -1164,220 +1165,235 @@ impl OmaraBrowserView {
     }
 
     // -------------------------------------------------------------------------
-    // Top Tab Strip — Matches v1.6.0 warm sand frame + connected active tab
+    // Top Tab Strip — Merged directly into native TitleBar (no separate green OS bar!)
     // -------------------------------------------------------------------------
     fn render_tab_bar(&self, pal: OmaraPalette, cx: &mut Context<Self>) -> impl IntoElement {
         let active_id = self.active_tab_id;
         let sleeping_count = self.sleeping_tab_count();
 
-        div()
+        TitleBar::new()
             .h(px(38.0))
-            .w_full()
             .bg(pal.frame)
-            .px(px(10.0))
-            .pt(px(5.0))
-            .flex()
-            .items_end()
-            .justify_between()
-            .gap(px(8.0))
-            // Left: Real Pangolin logo + Tab Search chevron + Connected Tabs + Plus
+            .text_color(pal.frame_text)
+            .border_b_0()
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
                     .h_full()
+                    .pt(px(5.0))
+                    .pr(px(8.0))
                     .flex()
                     .items_end()
-                    .gap(px(4.0))
-                    .overflow_hidden()
-                    // Real Omara Pangolin Logo
+                    .justify_between()
+                    .gap(px(8.0))
+                    // Left: Real Pangolin logo + Tab Search chevron + Connected Tabs + Plus
                     .child(
                         div()
-                            .id("omara-logo-top")
-                            .mb(px(4.0))
-                            .w(px(24.0))
-                            .h(px(24.0))
-                            .rounded(px(6.0))
+                            .flex_1()
+                            .min_w_0()
+                            .h_full()
+                            .flex()
+                            .items_end()
+                            .gap(px(4.0))
                             .overflow_hidden()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_internal_tab(
-                                    TabKind::NewTab,
-                                    "Home",
-                                    "omara://newtab",
-                                    window,
-                                    cx,
-                                );
-                            }))
-                            .child(img(self.pangolin_logo.clone()).size(px(24.0)).rounded(px(6.0))),
-                    )
-                    // Tab Search chevron (like omara-preview.png)
-                    .child(
-                        div()
-                            .id("tab-search-chevron")
-                            .mb(px(4.0))
-                            .w(px(24.0))
-                            .h(px(24.0))
-                            .rounded(px(6.0))
-                            .hover(|s| s.bg(pal.tab_hover))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_popover =
-                                    if this.active_popover == Some(ActivePopover::TabSearch) {
-                                        None
-                                    } else {
-                                        Some(ActivePopover::TabSearch)
-                                    };
-                                this.sync_native_webview_visibility(cx);
-                                cx.notify();
-                            }))
-                            .child(lucide("icons/chevron-down.svg", 14.0, pal.frame_muted)),
-                    )
-                    // Connected Chrome/Omara top-rounded tabs
-                    .children(self.tabs.iter().map(|tab| {
-                        let tab_id = tab.id;
-                        let is_active = tab_id == active_id;
-                        let mut label = tab.title.clone();
-                        if label.chars().count() > 20 {
-                            label = format!("{}…", label.chars().take(19).collect::<String>());
-                        }
-                        if tab.sleeping {
-                            label = format!("💤 {label}");
-                        }
-
-                        div()
-                            .id(SharedString::from(format!("tab-{tab_id}")))
-                            .h(px(33.0))
-                            .min_w(px(136.0))
-                            .max_w(px(210.0))
-                            .px(px(11.0))
-                            .rounded_t(px(10.0))
-                            .bg(if is_active {
-                                pal.toolbar
-                            } else {
-                                rgba(0x00000000).into()
-                            })
-                            .hover(|s| {
-                                s.bg(if is_active {
-                                    pal.toolbar
-                                } else {
-                                    pal.tab_hover
-                                })
-                            })
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(px(8.0))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.select_tab(tab_id, window, cx);
-                            }))
+                            // Real Omara Pangolin Logo
                             .child(
                                 div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(7.0))
-                                    .min_w_0()
-                                    .child(lucide(
-                                        if tab.kind == TabKind::Shields {
-                                            "icons/shield-check.svg"
-                                        } else {
-                                            "icons/globe.svg"
-                                        },
-                                        13.0,
-                                        if tab.is_loading {
-                                            pal.accent
-                                        } else {
-                                            pal.frame_muted
-                                        },
-                                    ))
-                                    .child(
-                                        div()
-                                            .text_xs()
-                                            .font_weight(if is_active {
-                                                FontWeight::MEDIUM
-                                            } else {
-                                                FontWeight::NORMAL
-                                            })
-                                            .text_color(if is_active {
-                                                pal.text_primary
-                                            } else {
-                                                pal.frame_text
-                                            })
-                                            .child(label),
-                                    ),
-                            )
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("close-tab-{tab_id}")))
-                                    .w(px(18.0))
-                                    .h(px(18.0))
-                                    .rounded(px(5.0))
-                                    .hover(|s| s.bg(pal.toolbar_hover))
+                                    .id("omara-logo-top")
+                                    .mb(px(4.0))
+                                    .w(px(24.0))
+                                    .h(px(24.0))
+                                    .rounded(px(6.0))
+                                    .overflow_hidden()
                                     .flex()
                                     .items_center()
                                     .justify_center()
                                     .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.close_tab(tab_id, window, cx);
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_internal_tab(
+                                            TabKind::NewTab,
+                                            "Home",
+                                            "omara://newtab",
+                                            window,
+                                            cx,
+                                        );
                                     }))
-                                    .child(lucide("icons/x.svg", 12.0, pal.frame_muted)),
+                                    .child(
+                                        img(self.pangolin_logo.clone())
+                                            .size(px(24.0))
+                                            .rounded(px(6.0)),
+                                    ),
                             )
-                    }))
-                    // New Tab (+) button
+                            // Tab Search chevron (like omara-preview.png)
+                            .child(
+                                div()
+                                    .id("tab-search-chevron")
+                                    .mb(px(4.0))
+                                    .w(px(24.0))
+                                    .h(px(24.0))
+                                    .rounded(px(6.0))
+                                    .hover(|s| s.bg(pal.tab_hover))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.active_popover =
+                                            if this.active_popover == Some(ActivePopover::TabSearch)
+                                            {
+                                                None
+                                            } else {
+                                                Some(ActivePopover::TabSearch)
+                                            };
+                                        this.sync_native_webview_visibility(cx);
+                                        cx.notify();
+                                    }))
+                                    .child(lucide("icons/chevron-down.svg", 14.0, pal.frame_muted)),
+                            )
+                            // Connected Chrome/Omara top-rounded tabs
+                            .children(self.tabs.iter().map(|tab| {
+                                let tab_id = tab.id;
+                                let is_active = tab_id == active_id;
+                                let mut label = tab.title.clone();
+                                if label.chars().count() > 20 {
+                                    label = format!(
+                                        "{}…",
+                                        label.chars().take(19).collect::<String>()
+                                    );
+                                }
+                                if tab.sleeping {
+                                    label = format!("💤 {label}");
+                                }
+
+                                div()
+                                    .id(SharedString::from(format!("tab-{tab_id}")))
+                                    .h(px(33.0))
+                                    .min_w(px(136.0))
+                                    .max_w(px(210.0))
+                                    .px(px(11.0))
+                                    .rounded_t(px(10.0))
+                                    .bg(if is_active {
+                                        pal.toolbar
+                                    } else {
+                                        rgba(0x00000000).into()
+                                    })
+                                    .hover(|s| {
+                                        s.bg(if is_active {
+                                            pal.toolbar
+                                        } else {
+                                            pal.tab_hover
+                                        })
+                                    })
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .gap(px(8.0))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.select_tab(tab_id, window, cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(7.0))
+                                            .min_w_0()
+                                            .child(lucide(
+                                                if tab.kind == TabKind::Shields {
+                                                    "icons/shield-check.svg"
+                                                } else {
+                                                    "icons/globe.svg"
+                                                },
+                                                13.0,
+                                                if tab.is_loading {
+                                                    pal.accent
+                                                } else {
+                                                    pal.frame_muted
+                                                },
+                                            ))
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(if is_active {
+                                                        FontWeight::MEDIUM
+                                                    } else {
+                                                        FontWeight::NORMAL
+                                                    })
+                                                    .text_color(if is_active {
+                                                        pal.text_primary
+                                                    } else {
+                                                        pal.frame_text
+                                                    })
+                                                    .child(label),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .id(SharedString::from(format!("close-tab-{tab_id}")))
+                                            .w(px(18.0))
+                                            .h(px(18.0))
+                                            .rounded(px(5.0))
+                                            .hover(|s| s.bg(pal.toolbar_hover))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.close_tab(tab_id, window, cx);
+                                            }))
+                                            .child(lucide("icons/x.svg", 12.0, pal.frame_muted)),
+                                    )
+                            }))
+                            // New Tab (+) button
+                            .child(
+                                div()
+                                    .id("new-tab-btn")
+                                    .mb(px(4.0))
+                                    .ml(px(2.0))
+                                    .w(px(26.0))
+                                    .h(px(26.0))
+                                    .rounded(px(7.0))
+                                    .hover(|s| s.bg(pal.tab_hover))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_new_tab(window, cx);
+                                    }))
+                                    .child(lucide("icons/plus.svg", 15.0, pal.frame_text)),
+                            ),
+                    )
+                    // Right: Subtle Memory Saver badge (sits right beside native min/max/close!)
                     .child(
                         div()
-                            .id("new-tab-btn")
+                            .id("memory-saver-pill")
                             .mb(px(4.0))
-                            .ml(px(2.0))
-                            .w(px(26.0))
-                            .h(px(26.0))
+                            .px(px(8.0))
+                            .h(px(24.0))
                             .rounded(px(7.0))
                             .hover(|s| s.bg(pal.tab_hover))
                             .flex()
                             .items_center()
-                            .justify_center()
+                            .gap(px(4.0))
                             .cursor_pointer()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.open_new_tab(window, cx);
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.sleep_idle_tabs(true, cx);
                             }))
-                            .child(lucide("icons/plus.svg", 15.0, pal.frame_text)),
-                    ),
-            )
-            // Right: Subtle Memory Saver badge
-            .child(
-                div()
-                    .id("memory-saver-pill")
-                    .mb(px(4.0))
-                    .px(px(8.0))
-                    .h(px(24.0))
-                    .rounded(px(7.0))
-                    .hover(|s| s.bg(pal.tab_hover))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.sleep_idle_tabs(true, cx);
-                    }))
-                    .child(lucide("icons/zap.svg", 12.0, pal.shield_green))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(pal.frame_muted)
-                            .child(if sleeping_count > 0 {
-                                format!("Rust GPUI · {sleeping_count} asleep")
-                            } else {
-                                "Rust GPUI".into()
-                            }),
+                            .child(lucide("icons/zap.svg", 12.0, pal.shield_green))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(pal.frame_muted)
+                                    .child(if sleeping_count > 0 {
+                                        format!("Rust GPUI · {sleeping_count} asleep")
+                                    } else {
+                                        "Rust GPUI".into()
+                                    }),
+                            ),
                     ),
             )
     }
@@ -3288,7 +3304,7 @@ impl OmaraBrowserView {
                                 div()
                                     .text_xs()
                                     .text_color(pal.text_muted)
-                                    .child("Omara Private Browser v2.1.0 · 100% Rust + GPUI Native Engine"),
+                                    .child("Omara Private Browser v2.1.1 · 100% Rust + GPUI Native Engine"),
                             ),
                     )
                     .child(
