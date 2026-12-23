@@ -7,8 +7,8 @@ use crate::search::{fetch_suggestions, resolve_omnibox_input, run_omara_search, 
 use crate::shield::NativeShieldEngine;
 use crate::state::{
     clear_webview_profile_dir, load_state, save_state, AiProvider, Bookmark, BrowserTab,
-    DownloadItem, DownloadStatus, HistoryEntry, PersistedState, SearchEngine, SearchResultItem,
-    TabKind, ThemeMode,
+    ColorThemeId, DownloadItem, DownloadStatus, HistoryEntry, PersistedState, QuickShortcut,
+    SearchEngine, SearchResultItem, TabKind, ThemeMode,
 };
 use crate::theme::OmaraPalette;
 use crate::webview_host::{create_tab_webview, SwipeDirection, WebViewEvent};
@@ -16,15 +16,18 @@ use chrono::Utc;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    actions, div, px, rgba, App, AppContext as _, Context, Entity, FocusHandle, Focusable,
-    FontWeight, InteractiveElement, IntoElement, KeyBinding, ParentElement as _, Render,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    actions, div, img, px, rgb, rgba, svg, App, AppContext as _, Context, Entity, FocusHandle,
+    Focusable, FontWeight, Hsla, Image, ImageFormat, InteractiveElement, IntoElement, KeyBinding,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Subscription, Window,
 };
 use gpui_webview::WebView;
 use std::collections::HashMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+const PANGOLIN_LOGO_PNG: &[u8] = include_bytes!("../../build/icon.png");
 
 actions!(
     omara,
@@ -96,11 +99,21 @@ mod keybinding_tests {
     }
 }
 
+fn lucide(path: &'static str, size_px: f32, color: Hsla) -> impl IntoElement {
+    svg()
+        .path(path)
+        .size(px(size_px))
+        .flex_shrink_0()
+        .text_color(color)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActivePopover {
     Shields,
     Downloads,
     BurnConfirm,
+    Menu,
+    TabSearch,
 }
 
 #[derive(Debug, Clone)]
@@ -118,17 +131,18 @@ enum BackgroundMsg {
 
 pub struct OmaraBrowserView {
     focus_handle: FocusHandle,
+    pangolin_logo: Arc<Image>,
     persisted: PersistedState,
     shield_engine: NativeShieldEngine,
     tabs: Vec<BrowserTab>,
     active_tab_id: u64,
     next_id: u64,
 
-    // Native OS WebViews keyed by tab_id (only created when a tab visits a live URL;
-    // dropped on tab close, Burn, or Smart Tab Sleep to free OS RAM!)
+    // Native OS WebViews keyed by tab_id (destroyed on close, Burn, or Tab Sleep)
     webviews: HashMap<u64, Entity<WebView>>,
-    // Docked AI Side Panel native WebView
+    // Right-hand side panels
     ai_panel_open: bool,
+    customize_panel_open: bool,
     ai_webview: Option<Entity<WebView>>,
 
     // Input entities
@@ -136,6 +150,9 @@ pub struct OmaraBrowserView {
     newtab_search_input: Entity<InputState>,
     custom_domain_input: Entity<InputState>,
     download_url_input: Entity<InputState>,
+    shortcut_name_input: Entity<InputState>,
+    shortcut_url_input: Entity<InputState>,
+    adding_shortcut: bool,
     _subscriptions: Vec<Subscription>,
 
     // Live suggestions
@@ -170,25 +187,32 @@ impl OmaraBrowserView {
         let mut persisted = load_state();
         refresh_download_existence(&mut persisted.downloads);
         let shield_engine = NativeShieldEngine::new(&persisted.shields);
+        let pangolin_logo = Arc::new(Image::from_bytes(
+            ImageFormat::Png,
+            PANGOLIN_LOGO_PNG.to_vec(),
+        ));
 
         let omnibox_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Search privately or enter website address (YouTube, Wikipedia...)")
+            InputState::new(window, cx).placeholder("Search privately or enter address")
         });
         let newtab_search_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("Search the web privately with Omara...")
+            InputState::new(window, cx).placeholder("Search privately or enter address")
         });
         let custom_domain_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Add domain to block (e.g. ads.example.com)")
+            InputState::new(window, cx).placeholder("e.g., ads.example.com")
         });
         let download_url_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Paste direct file URL to download privately...")
         });
+        let shortcut_name_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("Name (e.g., Netflix)")
+        });
+        let shortcut_url_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("URL (e.g., netflix.com)")
+        });
 
         let mut subscriptions = Vec::new();
 
-        // Omnibox events (live suggestions + Enter navigation)
         subscriptions.push(cx.subscribe_in(
             &omnibox_input,
             window,
@@ -217,7 +241,6 @@ impl OmaraBrowserView {
             },
         ));
 
-        // New Tab search box events
         subscriptions.push(cx.subscribe_in(
             &newtab_search_input,
             window,
@@ -236,7 +259,6 @@ impl OmaraBrowserView {
             },
         ));
 
-        // Custom block domain input
         subscriptions.push(cx.subscribe_in(
             &custom_domain_input,
             window,
@@ -248,7 +270,6 @@ impl OmaraBrowserView {
             },
         ));
 
-        // Direct download URL input
         subscriptions.push(cx.subscribe_in(
             &download_url_input,
             window,
@@ -263,11 +284,8 @@ impl OmaraBrowserView {
         let (wv_tx, wv_rx) = mpsc::channel();
         let (bg_tx, bg_rx) = mpsc::channel();
         let shared_downloads = Arc::new(Mutex::new(persisted.downloads.clone()));
-
         let initial_tab = BrowserTab::new_tab(1);
 
-        // Background tick loop (16ms during Burn animation, 120ms idle) to drain WebView IPC,
-        // search results, download progress, and Smart Tab Sleeping cleanly at 120 FPS.
         cx.spawn(async move |weak, cx| loop {
             let sleep_ms = weak
                 .read_with(cx, |this, _| {
@@ -296,6 +314,7 @@ impl OmaraBrowserView {
 
         Self {
             focus_handle: cx.focus_handle(),
+            pangolin_logo,
             persisted,
             shield_engine,
             tabs: vec![initial_tab],
@@ -303,11 +322,15 @@ impl OmaraBrowserView {
             next_id: 100,
             webviews: HashMap::new(),
             ai_panel_open: false,
+            customize_panel_open: false,
             ai_webview: None,
             omnibox_input,
             newtab_search_input,
             custom_domain_input,
             download_url_input,
+            shortcut_name_input,
+            shortcut_url_input,
+            adding_shortcut: false,
             _subscriptions: subscriptions,
             suggestions: Vec::new(),
             suggestions_open: false,
@@ -403,7 +426,7 @@ impl OmaraBrowserView {
         }
 
         if let Some(ai_wv) = &self.ai_webview {
-            let show_ai = self.ai_panel_open && !overlay_blocking;
+            let show_ai = self.ai_panel_open && !self.customize_panel_open && !overlay_blocking;
             let _ = ai_wv.read(cx).set_visible(show_ai);
         }
     }
@@ -445,6 +468,7 @@ impl OmaraBrowserView {
         self.active_tab_id = id;
         self.active_popover = None;
         self.suggestions_open = false;
+        self.adding_shortcut = false;
         self.sync_omnibox_to_active(window, cx);
         self.sync_native_webview_visibility(cx);
         self.newtab_search_input
@@ -556,12 +580,12 @@ impl OmaraBrowserView {
                     return;
                 }
                 let (kind, title) = match lower.as_str() {
-                    "omara://shields" => (TabKind::Shields, "Rust Shield Core"),
+                    "omara://shields" => (TabKind::Shields, "Privacy Protection"),
                     "omara://history" => (TabKind::History, "History"),
                     "omara://bookmarks" => (TabKind::Bookmarks, "Bookmarks"),
                     "omara://downloads" => (TabKind::Downloads, "Downloads"),
                     "omara://settings" => (TabKind::Settings, "Settings"),
-                    _ => (TabKind::NewTab, "New Tab"),
+                    _ => (TabKind::NewTab, "Home"),
                 };
                 let tab_id = self.active_tab_id;
                 if let Some(wv) = self.webviews.remove(&tab_id) {
@@ -615,7 +639,7 @@ impl OmaraBrowserView {
         let route = format!("omara://search?q={encoded}");
         if let Some(tab) = self.active_tab_mut() {
             tab.kind = TabKind::SearchResults;
-            tab.title = format!("{query} — Omara Search");
+            tab.title = format!("{query} — Omara");
             tab.url = route;
             tab.search_query = query.clone();
             tab.search_results.clear();
@@ -694,6 +718,43 @@ impl OmaraBrowserView {
         }
     }
 
+    fn save_new_shortcut(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let name = self.shortcut_name_input.read(cx).value().trim().to_string();
+        let mut raw_url = self.shortcut_url_input.read(cx).value().trim().to_string();
+        if raw_url.is_empty() {
+            return;
+        }
+        if !raw_url.starts_with("http://") && !raw_url.starts_with("https://") {
+            raw_url = format!("https://{raw_url}");
+        }
+        let label = if name.is_empty() {
+            url::Url::parse(&raw_url)
+                .ok()
+                .and_then(|u| u.host_str().map(|h| h.trim_start_matches("www.").to_string()))
+                .unwrap_or_else(|| "Site".into())
+        } else {
+            name
+        };
+        let badge = label
+            .chars()
+            .next()
+            .unwrap_or('O')
+            .to_uppercase()
+            .to_string();
+        self.persisted.shortcuts.push(QuickShortcut {
+            label: label.clone(),
+            url: raw_url,
+            badge,
+        });
+        self.persist();
+        self.adding_shortcut = false;
+        self.shortcut_name_input
+            .update(cx, |i, cx| i.set_value("", window, cx));
+        self.shortcut_url_input
+            .update(cx, |i, cx| i.set_value("", window, cx));
+        self.show_toast(format!("Added {label} shortcut"), cx);
+    }
+
     fn go_back(&mut self, cx: &mut Context<Self>) {
         if let Some(wv) = self.webviews.get(&self.active_tab_id) {
             let _ = wv.read(cx).evaluate_script("window.history.back();");
@@ -764,11 +825,16 @@ impl OmaraBrowserView {
                 ),
                 cx,
             );
+        } else if force_all_background {
+            self.show_toast("RAM is already light — no idle web tabs running", cx);
         }
     }
 
     fn toggle_ai_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.ai_panel_open = !self.ai_panel_open;
+        if self.ai_panel_open {
+            self.customize_panel_open = false;
+        }
         self.active_popover = None;
         if self.ai_panel_open && self.ai_webview.is_none() {
             let url = self.persisted.ai_provider.url();
@@ -784,6 +850,16 @@ impl OmaraBrowserView {
                 self.ai_webview = Some(wv);
             }
         }
+        self.sync_native_webview_visibility(cx);
+        cx.notify();
+    }
+
+    fn toggle_customize_panel(&mut self, cx: &mut Context<Self>) {
+        self.customize_panel_open = !self.customize_panel_open;
+        if self.customize_panel_open {
+            self.ai_panel_open = false;
+        }
+        self.active_popover = None;
         self.sync_native_webview_visibility(cx);
         cx.notify();
     }
@@ -818,9 +894,9 @@ impl OmaraBrowserView {
     fn start_burn_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active_popover = None;
         self.suggestions_open = false;
+        self.customize_panel_open = false;
         self.burn_started_at = Some(Instant::now());
 
-        // Immediately hide & destroy all live OS WebViews to free RAM instantly
         for (_, wv) in self.webviews.drain() {
             let _ = wv.read(cx).set_visible(false);
         }
@@ -829,7 +905,6 @@ impl OmaraBrowserView {
         }
         self.ai_panel_open = false;
 
-        // Wipe local browsing session history & profile caches
         self.persisted.history.clear();
         self.persisted.downloads.clear();
         if let Ok(mut list) = self.shared_downloads.lock() {
@@ -904,7 +979,6 @@ impl OmaraBrowserView {
     fn poll_async_events(&mut self, cx: &mut Context<Self>) {
         let mut changed = false;
 
-        // 1. Drain Burn animation clock
         if let Some(started) = self.burn_started_at {
             if started.elapsed().as_secs_f32() >= 1.18 {
                 self.burn_started_at = None;
@@ -913,7 +987,6 @@ impl OmaraBrowserView {
             changed = true;
         }
 
-        // 2. Expire toast
         if let Some((_, ts)) = &self.toast_message {
             if ts.elapsed() > Duration::from_secs(3) {
                 self.toast_message = None;
@@ -921,7 +994,6 @@ impl OmaraBrowserView {
             }
         }
 
-        // 3. Drain WebView IPC & navigation events
         while let Ok(ev) = self.wv_rx.try_recv() {
             changed = true;
             match ev {
@@ -956,10 +1028,9 @@ impl OmaraBrowserView {
                     }
                 }
                 WebViewEvent::OpenInNewTab { url } => {
-                    // Queue opening on next interaction or load in a fresh tab slot
                     let id = self.alloc_id();
                     let mut tab = BrowserTab::web(id, url);
-                    tab.sleeping = true; // wakes immediately when selected
+                    tab.sleeping = true;
                     self.tabs.push(tab);
                     self.show_toast("Opened link in new tab", cx);
                 }
@@ -1035,13 +1106,13 @@ impl OmaraBrowserView {
             }
         }
 
-        // 4. Sync streaming download state
         if let Ok(mut list) = self.shared_downloads.lock() {
             refresh_download_existence(&mut list);
             if list.len() != self.persisted.downloads.len()
-                || list.iter().zip(self.persisted.downloads.iter()).any(|(a, b)| {
-                    a.bytes_received != b.bytes_received || a.status != b.status
-                })
+                || list
+                    .iter()
+                    .zip(self.persisted.downloads.iter())
+                    .any(|(a, b)| a.bytes_received != b.bytes_received || a.status != b.status)
             {
                 self.persisted.downloads = list.clone();
                 self.persist();
@@ -1049,7 +1120,6 @@ impl OmaraBrowserView {
             }
         }
 
-        // 5. Drain background search & suggestions
         while let Ok(msg) = self.bg_rx.try_recv() {
             changed = true;
             match msg {
@@ -1079,7 +1149,6 @@ impl OmaraBrowserView {
             }
         }
 
-        // 6. Periodic Smart Tab Sleeping check (every 15 seconds)
         if self.last_sleep_check.elapsed() >= Duration::from_secs(15) {
             self.last_sleep_check = Instant::now();
             self.sleep_idle_tabs(false, cx);
@@ -1094,80 +1163,89 @@ impl OmaraBrowserView {
         self.tabs.iter().filter(|t| t.sleeping).count()
     }
 
+    // -------------------------------------------------------------------------
+    // Top Tab Strip — Matches v1.6.0 warm sand frame + connected active tab
+    // -------------------------------------------------------------------------
     fn render_tab_bar(&self, pal: OmaraPalette, cx: &mut Context<Self>) -> impl IntoElement {
-        let sleeping_count = self.sleeping_tab_count();
         let active_id = self.active_tab_id;
-        let theme_label = if self.persisted.theme == ThemeMode::WarmDark {
-            "☀ Light"
-        } else {
-            "☾ Dark"
-        };
+        let sleeping_count = self.sleeping_tab_count();
 
         div()
-            .h(px(40.0))
+            .h(px(38.0))
             .w_full()
-            .bg(pal.tabbar_bg)
-            .border_b_1()
-            .border_color(pal.border)
+            .bg(pal.frame)
             .px(px(10.0))
+            .pt(px(5.0))
             .flex()
-            .items_center()
+            .items_end()
             .justify_between()
             .gap(px(8.0))
-            // Left: Brand monogram + Tabs + New Tab button
+            // Left: Real Pangolin logo + Tab Search chevron + Connected Tabs + Plus
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
+                    .h_full()
                     .flex()
-                    .items_center()
-                    .gap(px(5.0))
+                    .items_end()
+                    .gap(px(4.0))
                     .overflow_hidden()
-                    // Omara Pangolin emblem
+                    // Real Omara Pangolin Logo
                     .child(
                         div()
-                            .id("omara-brand-badge")
-                            .px(px(9.0))
-                            .h(px(26.0))
-                            .rounded(px(8.0))
-                            .bg(pal.accent_soft)
-                            .border_1()
-                            .border_color(pal.border)
+                            .id("omara-logo-top")
+                            .mb(px(4.0))
+                            .w(px(24.0))
+                            .h(px(24.0))
+                            .rounded(px(6.0))
+                            .overflow_hidden()
                             .flex()
                             .items_center()
-                            .gap(px(5.0))
+                            .justify_center()
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_internal_tab(
                                     TabKind::NewTab,
-                                    "New Tab",
+                                    "Home",
                                     "omara://newtab",
                                     window,
                                     cx,
                                 );
                             }))
-                            .child(
-                                div()
-                                    .w(px(8.0))
-                                    .h(px(8.0))
-                                    .rounded_full()
-                                    .bg(pal.accent),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(pal.text_primary)
-                                    .child("Omara"),
-                            ),
+                            .child(img(self.pangolin_logo.clone()).size(px(24.0)).rounded(px(6.0))),
                     )
-                    // Tab pills
+                    // Tab Search chevron (like omara-preview.png)
+                    .child(
+                        div()
+                            .id("tab-search-chevron")
+                            .mb(px(4.0))
+                            .w(px(24.0))
+                            .h(px(24.0))
+                            .rounded(px(6.0))
+                            .hover(|s| s.bg(pal.tab_hover))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.active_popover =
+                                    if this.active_popover == Some(ActivePopover::TabSearch) {
+                                        None
+                                    } else {
+                                        Some(ActivePopover::TabSearch)
+                                    };
+                                this.sync_native_webview_visibility(cx);
+                                cx.notify();
+                            }))
+                            .child(lucide("icons/chevron-down.svg", 14.0, pal.frame_muted)),
+                    )
+                    // Connected Chrome/Omara top-rounded tabs
                     .children(self.tabs.iter().map(|tab| {
                         let tab_id = tab.id;
                         let is_active = tab_id == active_id;
                         let mut label = tab.title.clone();
-                        if label.chars().count() > 22 {
-                            label = format!("{}…", label.chars().take(21).collect::<String>());
+                        if label.chars().count() > 20 {
+                            label = format!("{}…", label.chars().take(19).collect::<String>());
                         }
                         if tab.sleeping {
                             label = format!("💤 {label}");
@@ -1175,52 +1253,65 @@ impl OmaraBrowserView {
 
                         div()
                             .id(SharedString::from(format!("tab-{tab_id}")))
-                            .h(px(30.0))
-                            .max_w(px(195.0))
-                            .px(px(10.0))
-                            .rounded(px(9.0))
+                            .h(px(33.0))
+                            .min_w(px(136.0))
+                            .max_w(px(210.0))
+                            .px(px(11.0))
+                            .rounded_t(px(10.0))
                             .bg(if is_active {
-                                pal.toolbar_bg
+                                pal.toolbar
                             } else {
                                 rgba(0x00000000).into()
                             })
-                            .border_1()
-                            .border_color(if is_active {
-                                pal.border_strong
-                            } else {
-                                rgba(0x00000000).into()
+                            .hover(|s| {
+                                s.bg(if is_active {
+                                    pal.toolbar
+                                } else {
+                                    pal.tab_hover
+                                })
                             })
-                            .hover(|s| s.bg(if is_active { pal.toolbar_bg } else { pal.surface_hover }))
                             .flex()
                             .items_center()
-                            .gap(px(6.0))
+                            .justify_between()
+                            .gap(px(8.0))
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 this.select_tab(tab_id, window, cx);
                             }))
-                            .when(tab.is_loading, |el| {
-                                el.child(
-                                    div()
-                                        .w(px(6.0))
-                                        .h(px(6.0))
-                                        .rounded_full()
-                                        .bg(pal.accent),
-                                )
-                            })
                             .child(
                                 div()
-                                    .text_xs()
-                                    .font_weight(if is_active {
-                                        FontWeight::SEMIBOLD
-                                    } else {
-                                        FontWeight::NORMAL
-                                    })
-                                    .text_color(if is_active {
-                                        pal.text_primary
-                                    } else {
-                                        pal.text_secondary
-                                    })
-                                    .child(label),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(7.0))
+                                    .min_w_0()
+                                    .child(lucide(
+                                        if tab.kind == TabKind::Shields {
+                                            "icons/shield-check.svg"
+                                        } else {
+                                            "icons/globe.svg"
+                                        },
+                                        13.0,
+                                        if tab.is_loading {
+                                            pal.accent
+                                        } else {
+                                            pal.frame_muted
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(if is_active {
+                                                FontWeight::MEDIUM
+                                            } else {
+                                                FontWeight::NORMAL
+                                            })
+                                            .text_color(if is_active {
+                                                pal.text_primary
+                                            } else {
+                                                pal.frame_text
+                                            })
+                                            .child(label),
+                                    ),
                             )
                             .child(
                                 div()
@@ -1228,111 +1319,72 @@ impl OmaraBrowserView {
                                     .w(px(18.0))
                                     .h(px(18.0))
                                     .rounded(px(5.0))
+                                    .hover(|s| s.bg(pal.toolbar_hover))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_xs()
-                                    .text_color(pal.text_muted)
-                                    .hover(|s| s.bg(pal.surface_active).text_color(pal.text_primary))
                                     .cursor_pointer()
                                     .on_click(cx.listener(move |this, _, window, cx| {
                                         cx.stop_propagation();
                                         this.close_tab(tab_id, window, cx);
                                     }))
-                                    .child("×"),
+                                    .child(lucide("icons/x.svg", 12.0, pal.frame_muted)),
                             )
                     }))
                     // New Tab (+) button
                     .child(
                         div()
                             .id("new-tab-btn")
-                            .w(px(28.0))
-                            .h(px(28.0))
-                            .rounded(px(8.0))
+                            .mb(px(4.0))
+                            .ml(px(2.0))
+                            .w(px(26.0))
+                            .h(px(26.0))
+                            .rounded(px(7.0))
+                            .hover(|s| s.bg(pal.tab_hover))
                             .flex()
                             .items_center()
                             .justify_center()
-                            .text_sm()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(pal.text_secondary)
-                            .hover(|s| s.bg(pal.surface_hover).text_color(pal.text_primary))
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_new_tab(window, cx);
                             }))
-                            .child("+"),
+                            .child(lucide("icons/plus.svg", 15.0, pal.frame_text)),
                     ),
             )
-            // Right: Rust GPU Memory Saver pill + Theme toggle
+            // Right: Subtle Memory Saver badge
             .child(
                 div()
+                    .id("memory-saver-pill")
+                    .mb(px(4.0))
+                    .px(px(8.0))
+                    .h(px(24.0))
+                    .rounded(px(7.0))
+                    .hover(|s| s.bg(pal.tab_hover))
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
+                    .gap(px(4.0))
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.sleep_idle_tabs(true, cx);
+                    }))
+                    .child(lucide("icons/zap.svg", 12.0, pal.shield_green))
                     .child(
                         div()
-                            .id("memory-saver-pill")
-                            .px(px(9.0))
-                            .h(px(26.0))
-                            .rounded(px(8.0))
-                            .bg(pal.shield_soft)
-                            .border_1()
-                            .border_color(pal.border)
-                            .flex()
-                            .items_center()
-                            .gap(px(5.0))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(pal.surface_hover))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.sleep_idle_tabs(true, cx);
-                            }))
-                            .child(
-                                div()
-                                    .w(px(6.0))
-                                    .h(px(6.0))
-                                    .rounded_full()
-                                    .bg(pal.shield_green),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(pal.shield_green)
-                                    .child(if sleeping_count > 0 {
-                                        format!("Rust GPUI · {sleeping_count} asleep")
-                                    } else {
-                                        "Rust GPUI · Trim RAM".into()
-                                    }),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .id("theme-toggle-btn")
-                            .px(px(9.0))
-                            .h(px(26.0))
-                            .rounded(px(8.0))
-                            .bg(pal.surface_bg)
-                            .border_1()
-                            .border_color(pal.border)
-                            .flex()
-                            .items_center()
                             .text_xs()
-                            .text_color(pal.text_secondary)
-                            .hover(|s| s.bg(pal.surface_hover).text_color(pal.text_primary))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.persisted.theme = match this.persisted.theme {
-                                    ThemeMode::WarmDark => ThemeMode::WarmLight,
-                                    ThemeMode::WarmLight => ThemeMode::WarmDark,
-                                };
-                                this.persist();
-                                cx.notify();
-                            }))
-                            .child(theme_label),
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.frame_muted)
+                            .child(if sleeping_count > 0 {
+                                format!("Rust GPUI · {sleeping_count} asleep")
+                            } else {
+                                "Rust GPUI".into()
+                            }),
                     ),
             )
     }
 
+    // -------------------------------------------------------------------------
+    // Main Navigation Toolbar — Clean v1.6.0 layout & Lucide icons
+    // -------------------------------------------------------------------------
     fn render_toolbar(&self, pal: OmaraPalette, cx: &mut Context<Self>) -> impl IntoElement {
         let active_tab = self.active_tab();
         let active_url = active_tab.map(|t| t.url.clone()).unwrap_or_default();
@@ -1349,59 +1401,53 @@ impl OmaraBrowserView {
         let shields_on = self.persisted.shields.enabled;
 
         div()
-            .h(px(48.0))
+            .h(px(46.0))
             .w_full()
-            .bg(pal.toolbar_bg)
-            .border_b_1()
-            .border_color(pal.border)
+            .bg(pal.toolbar)
             .px(px(10.0))
             .flex()
             .items_center()
-            .gap(px(6.0))
-            // Nav controls: Back / Forward / Reload / Home
-            .child(self.toolbar_icon_btn("nav-back", "←", pal, cx.listener(|this, _, _, cx| {
+            .gap(px(4.0))
+            // Left: Back, Forward, Reload, Home
+            .child(self.toolbar_svg_btn("nav-back", "icons/arrow-left.svg", pal.text_secondary, pal, cx.listener(|this, _, _, cx| {
                 this.go_back(cx);
             })))
-            .child(self.toolbar_icon_btn("nav-fwd", "→", pal, cx.listener(|this, _, _, cx| {
+            .child(self.toolbar_svg_btn("nav-fwd", "icons/arrow-right.svg", pal.text_secondary, pal, cx.listener(|this, _, _, cx| {
                 this.go_forward(cx);
             })))
-            .child(self.toolbar_icon_btn("nav-reload", "↻", pal, cx.listener(|this, _, _, cx| {
+            .child(self.toolbar_svg_btn("nav-reload", "icons/rotate-cw.svg", pal.text_primary, pal, cx.listener(|this, _, _, cx| {
                 this.reload_active(cx);
             })))
-            .child(self.toolbar_icon_btn("nav-home", "⌂", pal, cx.listener(|this, _, window, cx| {
+            .child(self.toolbar_svg_btn("nav-home", "icons/house.svg", pal.text_primary, pal, cx.listener(|this, _, window, cx| {
                 this.navigate_active_tab("omara://newtab", window, cx);
             })))
-            // Omnibox capsule
+            // Center: Omnibox capsule (#f6efe7 warm sand pill)
             .child(
                 div()
                     .flex_1()
                     .min_w(px(220.0))
                     .h(px(34.0))
-                    .px(px(8.0))
-                    .rounded(px(11.0))
-                    .bg(pal.input_bg)
+                    .mx(px(4.0))
+                    .px(px(10.0))
+                    .rounded(px(10.0))
+                    .bg(pal.omnibox)
                     .border_1()
-                    .border_color(pal.border_strong)
+                    .border_color(pal.border)
                     .flex()
                     .items_center()
-                    .gap(px(6.0))
-                    // Rust Shield pill inside omnibox
+                    .gap(px(8.0))
+                    // Green Shield icon inside left of omnibox
                     .child(
                         div()
                             .id("omnibox-shield-btn")
-                            .px(px(8.0))
+                            .w(px(24.0))
                             .h(px(24.0))
-                            .rounded(px(7.0))
-                            .bg(if shields_on {
-                                pal.shield_soft
-                            } else {
-                                pal.surface_bg
-                            })
+                            .rounded(px(6.0))
+                            .hover(|s| s.bg(pal.toolbar_hover))
                             .flex()
                             .items_center()
-                            .gap(px(4.0))
+                            .justify_center()
                             .cursor_pointer()
-                            .hover(|s| s.bg(pal.surface_hover))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.active_popover =
                                     if this.active_popover == Some(ActivePopover::Shields) {
@@ -1413,23 +1459,16 @@ impl OmaraBrowserView {
                                 this.sync_native_webview_visibility(cx);
                                 cx.notify();
                             }))
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if shields_on {
-                                        pal.shield_green
-                                    } else {
-                                        pal.text_muted
-                                    })
-                                    .child(if shields_on {
-                                        format!("🛡 {total_blocked}")
-                                    } else {
-                                        "🛡 Off".into()
-                                    }),
-                            ),
+                            .child(lucide(
+                                "icons/shield-check.svg",
+                                15.0,
+                                if shields_on {
+                                    pal.shield_green
+                                } else {
+                                    pal.text_muted
+                                },
+                            )),
                     )
-                    // Actual text input
                     .child(
                         div()
                             .flex_1()
@@ -1437,7 +1476,6 @@ impl OmaraBrowserView {
                             .text_color(pal.text_primary)
                             .child(Input::new(&self.omnibox_input).appearance(false)),
                     )
-                    // Zoom badge if zoomed
                     .when(active_zoom != 100, |el| {
                         el.child(
                             div()
@@ -1448,7 +1486,7 @@ impl OmaraBrowserView {
                                 .bg(pal.accent_soft)
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(pal.accent)
+                                .text_color(pal.accent_text)
                                 .flex()
                                 .items_center()
                                 .cursor_pointer()
@@ -1458,49 +1496,136 @@ impl OmaraBrowserView {
                                 .child(format!("{active_zoom}%")),
                         )
                     })
-                    // Bookmark star
-                    .child(
-                        div()
-                            .id("bookmark-star-btn")
-                            .w(px(26.0))
-                            .h(px(26.0))
-                            .rounded(px(7.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .text_sm()
-                            .text_color(if is_bookmarked {
-                                pal.warning_amber
-                            } else {
-                                pal.text_muted
-                            })
-                            .hover(|s| s.bg(pal.surface_hover))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_bookmark_active(cx);
-                            }))
-                            .child(if is_bookmarked { "★" } else { "☆" }),
+                    .when(
+                        active_tab.map(|t| t.kind == TabKind::WebPage).unwrap_or(false),
+                        |el| {
+                            el.child(
+                                div()
+                                    .id("bookmark-star-btn")
+                                    .w(px(24.0))
+                                    .h(px(24.0))
+                                    .rounded(px(6.0))
+                                    .hover(|s| s.bg(pal.toolbar_hover))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.toggle_bookmark_active(cx);
+                                    }))
+                                    .child(lucide(
+                                        "icons/star.svg",
+                                        14.0,
+                                        if is_bookmarked {
+                                            pal.warning_amber
+                                        } else {
+                                            pal.text_muted
+                                        },
+                                    )),
+                            )
+                        },
                     ),
             )
-            // Right utility buttons: Downloads, Bookmarks, History, AI Side Panel, Settings, Burn
+            // Right toolbar icons — matching omara-preview.png exact visual hierarchy!
+            // 1. Red Flame Burn icon
             .child(
                 div()
-                    .id("toolbar-downloads-btn")
-                    .px(px(9.0))
+                    .id("toolbar-burn-btn")
+                    .w(px(32.0))
                     .h(px(32.0))
-                    .rounded(px(9.0))
-                    .bg(if self.active_popover == Some(ActivePopover::Downloads) {
-                        pal.surface_active
+                    .rounded(px(8.0))
+                    .bg(if self.active_popover == Some(ActivePopover::BurnConfirm) {
+                        pal.burn_soft
                     } else {
                         rgba(0x00000000).into()
                     })
-                    .hover(|s| s.bg(pal.surface_hover))
+                    .hover(|s| s.bg(pal.burn_soft))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_popover =
+                            if this.active_popover == Some(ActivePopover::BurnConfirm) {
+                                None
+                            } else {
+                                Some(ActivePopover::BurnConfirm)
+                            };
+                        this.suggestions_open = false;
+                        this.sync_native_webview_visibility(cx);
+                        cx.notify();
+                    }))
+                    .child(lucide("icons/flame.svg", 16.0, pal.burn_red)),
+            )
+            // 2. Green Rust Shield pill (clean like "CH" lock pill in preview)
+            .child(
+                div()
+                    .id("toolbar-shield-pill")
+                    .px(px(8.0))
+                    .h(px(30.0))
+                    .rounded(px(8.0))
+                    .bg(if self.active_popover == Some(ActivePopover::Shields) {
+                        pal.shield_soft
+                    } else {
+                        rgba(0x00000000).into()
+                    })
+                    .hover(|s| s.bg(pal.toolbar_hover))
                     .flex()
                     .items_center()
                     .gap(px(4.0))
-                    .text_xs()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(pal.text_primary)
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_popover =
+                            if this.active_popover == Some(ActivePopover::Shields) {
+                                None
+                            } else {
+                                Some(ActivePopover::Shields)
+                            };
+                        this.suggestions_open = false;
+                        this.sync_native_webview_visibility(cx);
+                        cx.notify();
+                    }))
+                    .child(lucide(
+                        "icons/lock.svg",
+                        14.0,
+                        if shields_on {
+                            pal.shield_green
+                        } else {
+                            pal.text_muted
+                        },
+                    ))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(if shields_on {
+                                pal.text_primary
+                            } else {
+                                pal.text_muted
+                            })
+                            .child(if total_blocked > 0 {
+                                format!("{total_blocked}")
+                            } else {
+                                "Rust".into()
+                            }),
+                    ),
+            )
+            // 3. Downloads button
+            .child(
+                div()
+                    .id("toolbar-downloads-btn")
+                    .px(px(7.0))
+                    .h(px(32.0))
+                    .rounded(px(8.0))
+                    .bg(if self.active_popover == Some(ActivePopover::Downloads) {
+                        pal.toolbar_hover
+                    } else {
+                        rgba(0x00000000).into()
+                    })
+                    .hover(|s| s.bg(pal.toolbar_hover))
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| {
                         refresh_download_existence(&mut this.persisted.downloads);
@@ -1514,344 +1639,885 @@ impl OmaraBrowserView {
                         this.sync_native_webview_visibility(cx);
                         cx.notify();
                     }))
-                    .child(if active_dl_count > 0 {
-                        format!("↓ {active_dl_count}")
-                    } else {
-                        "↓".into()
+                    .child(lucide("icons/download.svg", 16.0, pal.text_primary))
+                    .when(active_dl_count > 0, |el| {
+                        el.child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(pal.accent_text)
+                                .child(format!("{active_dl_count}")),
+                        )
                     }),
             )
-            .child(self.toolbar_icon_btn("toolbar-bookmarks", "★", pal, cx.listener(|this, _, window, cx| {
-                this.open_internal_tab(TabKind::Bookmarks, "Bookmarks", "omara://bookmarks", window, cx);
-            })))
-            .child(self.toolbar_icon_btn("toolbar-history", "⏱", pal, cx.listener(|this, _, window, cx| {
-                this.open_internal_tab(TabKind::History, "History", "omara://history", window, cx);
-            })))
-            // AI Side Panel button
+            // 4. Customize Palette button
+            .child(
+                div()
+                    .id("toolbar-customize-btn")
+                    .w(px(32.0))
+                    .h(px(32.0))
+                    .rounded(px(8.0))
+                    .bg(if self.customize_panel_open {
+                        pal.accent_soft
+                    } else {
+                        rgba(0x00000000).into()
+                    })
+                    .hover(|s| s.bg(pal.toolbar_hover))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.toggle_customize_panel(cx);
+                    }))
+                    .child(lucide(
+                        "icons/palette.svg",
+                        16.0,
+                        if self.customize_panel_open {
+                            pal.accent_text
+                        } else {
+                            pal.text_primary
+                        },
+                    )),
+            )
+            // 5. Three-dot Browser Menu
+            .child(
+                div()
+                    .id("toolbar-menu-btn")
+                    .w(px(32.0))
+                    .h(px(32.0))
+                    .rounded(px(8.0))
+                    .bg(if self.active_popover == Some(ActivePopover::Menu) {
+                        pal.toolbar_hover
+                    } else {
+                        rgba(0x00000000).into()
+                    })
+                    .hover(|s| s.bg(pal.toolbar_hover))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.active_popover = if this.active_popover == Some(ActivePopover::Menu) {
+                            None
+                        } else {
+                            Some(ActivePopover::Menu)
+                        };
+                        this.suggestions_open = false;
+                        this.sync_native_webview_visibility(cx);
+                        cx.notify();
+                    }))
+                    .child(lucide("icons/ellipsis-vertical.svg", 16.0, pal.text_primary)),
+            )
+            // Subtle divider
+            .child(div().w(px(1.0)).h(px(18.0)).mx(px(2.0)).bg(pal.border))
+            // 6. AI Side Panel button (warm gold Sparkles + Provider name like omara-preview.png!)
             .child(
                 div()
                     .id("toolbar-ai-btn")
                     .px(px(10.0))
                     .h(px(32.0))
-                    .rounded(px(9.0))
+                    .rounded(px(8.0))
                     .bg(if self.ai_panel_open {
                         pal.accent_soft
                     } else {
-                        pal.surface_bg
+                        rgba(0x00000000).into()
                     })
-                    .border_1()
-                    .border_color(if self.ai_panel_open {
-                        pal.accent
-                    } else {
-                        pal.border
-                    })
-                    .hover(|s| s.bg(pal.surface_hover))
+                    .hover(|s| s.bg(pal.toolbar_hover))
                     .flex()
                     .items_center()
                     .gap(px(5.0))
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if self.ai_panel_open {
-                        pal.accent
-                    } else {
-                        pal.text_primary
-                    })
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.toggle_ai_panel(window, cx);
                     }))
-                    .child(format!("✦ {}", self.persisted.ai_provider.name())),
-            )
-            .child(self.toolbar_icon_btn("toolbar-settings", "⚙", pal, cx.listener(|this, _, window, cx| {
-                this.open_internal_tab(TabKind::Settings, "Settings", "omara://settings", window, cx);
-            })))
-            // Signature Burn Button
-            .child(
-                div()
-                    .id("toolbar-burn-btn")
-                    .px(px(11.0))
-                    .h(px(32.0))
-                    .rounded(px(9.0))
-                    .bg(pal.burn_soft)
-                    .border_1()
-                    .border_color(pal.burn_red)
-                    .hover(|s| s.bg(pal.burn_red).text_color(gpui_kit::rgb(0xffffff)))
-                    .flex()
-                    .items_center()
-                    .gap(px(4.0))
-                    .text_xs()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(pal.burn_red)
-                    .cursor_pointer()
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_popover =
-                            if this.active_popover == Some(ActivePopover::BurnConfirm) {
-                                None
-                            } else {
-                                Some(ActivePopover::BurnConfirm)
-                            };
-                        this.suggestions_open = false;
-                        this.sync_native_webview_visibility(cx);
-                        cx.notify();
-                    }))
-                    .child("🔥 Burn"),
+                    .child(lucide("icons/sparkles.svg", 15.0, pal.accent))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.text_primary)
+                            .child(self.persisted.ai_provider.name()),
+                    ),
             )
     }
 
-    fn toolbar_icon_btn(
+    fn toolbar_svg_btn(
         &self,
         id: &'static str,
-        label: &'static str,
+        icon_path: &'static str,
+        color: Hsla,
         pal: OmaraPalette,
         on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
     ) -> impl IntoElement {
         div()
             .id(id)
-            .w(px(32.0))
-            .h(px(32.0))
-            .rounded(px(9.0))
+            .w(px(30.0))
+            .h(px(30.0))
+            .rounded(px(8.0))
+            .hover(|s| s.bg(pal.toolbar_hover))
             .flex()
             .items_center()
             .justify_center()
-            .text_sm()
-            .text_color(pal.text_secondary)
-            .hover(|s| s.bg(pal.surface_hover).text_color(pal.text_primary))
             .cursor_pointer()
             .on_click(on_click)
-            .child(label)
+            .child(lucide(icon_path, 15.0, color))
     }
 
+    // -------------------------------------------------------------------------
+    // Favorites / Bookmarks Bar — Directly below toolbar just like omara-preview.png
+    // -------------------------------------------------------------------------
+    fn render_bookmarks_bar(&self, pal: OmaraPalette, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .h(px(32.0))
+            .w_full()
+            .bg(pal.toolbar)
+            .border_b_1()
+            .border_color(pal.border)
+            .px(px(14.0))
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .overflow_hidden()
+            .children(self.persisted.shortcuts.iter().enumerate().take(8).map(|(i, sc)| {
+                let url = sc.url.clone();
+                div()
+                    .id(SharedString::from(format!("favbar-{i}")))
+                    .px(px(8.0))
+                    .h(px(24.0))
+                    .rounded(px(6.0))
+                    .hover(|s| s.bg(pal.toolbar_hover))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.navigate_active_tab(&url, window, cx);
+                    }))
+                    .child(lucide("icons/globe.svg", 13.0, pal.text_muted))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.text_secondary)
+                            .child(sc.label.clone()),
+                    )
+            }))
+    }
+
+    // -------------------------------------------------------------------------
+    // Home / New Tab Page — Pixel-faithful recreation of omara-preview.png
+    // -------------------------------------------------------------------------
     fn render_new_tab_page(&self, pal: OmaraPalette, cx: &mut Context<Self>) -> impl IntoElement {
-        let stats = &self.persisted.stats;
+        let total_blocked =
+            self.persisted.stats.ads_blocked + self.persisted.stats.trackers_blocked;
+        let shields_on = self.persisted.shields.enabled;
         let rule_count = self.shield_engine.rule_count();
-        let engine_label = self.persisted.search_engine.label();
 
         div()
             .size_full()
-            .bg(pal.window_bg)
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .px(px(28.0))
-            .py(px(24.0))
-            .gap(px(22.0))
-            // Hero heading
+            .bg(pal.toolbar)
+            .px(px(8.0))
+            .pt(px(4.0))
             .child(
                 div()
+                    .size_full()
+                    .bg(pal.ntp_bg)
+                    .rounded_t(px(12.0))
+                    .border_t_1()
+                    .border_l_1()
+                    .border_r_1()
+                    .border_color(pal.border)
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(6.0))
-                    .child(
-                        div()
-                            .px(px(12.0))
-                            .py(px(4.0))
-                            .rounded_full()
-                            .bg(pal.shield_soft)
-                            .border_1()
-                            .border_color(pal.border)
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(pal.shield_green)
-                            .child(format!(
-                                "Omara 2.0 · 100% Rust + GPUI · {rule_count} Shield Rules Active"
-                            )),
-                    )
-                    .child(
-                        div()
-                            .text_3xl()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(pal.text_primary)
-                            .child("Omara Private Browser"),
-                    )
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(pal.text_secondary)
-                            .child(format!(
-                                "Zero-login, GPU-accelerated browsing · Searching via {engine_label}"
-                            )),
-                    ),
-            )
-            // Centered Private Search Bar
-            .child(
-                div()
-                    .w(px(620.0))
-                    .max_w_full()
-                    .h(px(48.0))
-                    .px(px(14.0))
-                    .rounded(px(15.0))
-                    .bg(pal.surface_bg)
-                    .border_1()
-                    .border_color(pal.border_strong)
-                    .flex()
-                    .items_center()
-                    .gap(px(10.0))
-                    .child(div().text_sm().text_color(pal.accent).child("⌕"))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_color(pal.text_primary)
-                            .child(Input::new(&self.newtab_search_input).appearance(false)),
-                    )
-                    .child(
-                        div()
-                            .id("ntp-search-submit")
-                            .px(px(14.0))
-                            .h(px(32.0))
-                            .rounded(px(9.0))
-                            .bg(pal.accent)
-                            .hover(|s| s.bg(pal.accent_hover))
-                            .flex()
-                            .items_center()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(gpui_kit::rgb(0xffffff))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                let q = this.newtab_search_input.read(cx).value().to_string();
-                                this.navigate_active_tab(&q, window, cx);
-                            }))
-                            .child("Search"),
-                    ),
-            )
-            // Quick Shortcuts Grid
-            .child(
-                div()
-                    .w(px(620.0))
-                    .max_w_full()
-                    .flex()
-                    .flex_wrap()
                     .justify_center()
-                    .gap(px(10.0))
-                    .children(self.persisted.shortcuts.iter().enumerate().map(|(idx, sc)| {
-                        let url = sc.url.clone();
+                    .px(px(24.0))
+                    .py(px(28.0))
+                    .gap(px(24.0))
+                    // 1. Centered Pangolin Emblem + Bold "Omara" wordmark
+                    .child(
                         div()
-                            .id(SharedString::from(format!("shortcut-{idx}")))
-                            .w(px(92.0))
-                            .py(px(12.0))
-                            .rounded(px(14.0))
-                            .bg(pal.surface_bg)
-                            .border_1()
-                            .border_color(pal.border)
-                            .hover(|s| s.bg(pal.surface_hover).border_color(pal.border_strong))
                             .flex()
-                            .flex_col()
                             .items_center()
-                            .gap(px(7.0))
-                            .cursor_pointer()
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.navigate_active_tab(&url, window, cx);
-                            }))
+                            .gap(px(12.0))
+                            .child(
+                                img(self.pangolin_logo.clone())
+                                    .size(px(46.0))
+                                    .rounded(px(12.0)),
+                            )
                             .child(
                                 div()
-                                    .w(px(36.0))
-                                    .h(px(36.0))
-                                    .rounded(px(10.0))
-                                    .bg(pal.accent_soft)
+                                    .text_3xl()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(pal.text_primary)
+                                    .child("Omara"),
+                            ),
+                    )
+                    // 2. Wide Clean Search Input Box (white surface, search icon on right)
+                    .child(
+                        div()
+                            .w(px(580.0))
+                            .max_w_full()
+                            .h(px(48.0))
+                            .px(px(16.0))
+                            .rounded(px(14.0))
+                            .bg(pal.ntp_surface)
+                            .border_1()
+                            .border_color(pal.border_strong)
+                            .flex()
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_color(pal.text_primary)
+                                    .child(Input::new(&self.newtab_search_input).appearance(false)),
+                            )
+                            .child(
+                                div()
+                                    .id("ntp-search-submit")
+                                    .w(px(30.0))
+                                    .h(px(30.0))
+                                    .rounded(px(8.0))
+                                    .hover(|s| s.bg(pal.surface_hover))
                                     .flex()
                                     .items_center()
                                     .justify_center()
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(pal.accent)
-                                    .child(sc.badge.clone()),
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        let q =
+                                            this.newtab_search_input.read(cx).value().to_string();
+                                        this.navigate_active_tab(&q, window, cx);
+                                    }))
+                                    .child(lucide("icons/search.svg", 17.0, pal.text_muted)),
+                            ),
+                    )
+                    // 3. Clean Square Shortcut Tiles (64x64 white tiles + label underneath + Add tile)
+                    .child(
+                        div()
+                            .w(px(580.0))
+                            .max_w_full()
+                            .flex()
+                            .flex_wrap()
+                            .justify_start()
+                            .gap(px(22.0))
+                            .children(self.persisted.shortcuts.iter().enumerate().map(|(idx, sc)| {
+                                let url = sc.url.clone();
+                                let initial = sc
+                                    .label
+                                    .chars()
+                                    .next()
+                                    .unwrap_or('O')
+                                    .to_uppercase()
+                                    .to_string();
+                                let tile_color = OmaraPalette::tile_accent(idx);
+
+                                div()
+                                    .id(SharedString::from(format!("shortcut-{idx}")))
+                                    .w(px(74.0))
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        this.navigate_active_tab(&url, window, cx);
+                                    }))
+                                    .child(
+                                        div()
+                                            .w(px(58.0))
+                                            .h(px(58.0))
+                                            .rounded(px(14.0))
+                                            .bg(pal.ntp_surface)
+                                            .border_1()
+                                            .border_color(pal.border)
+                                            .hover(|s| {
+                                                s.bg(pal.surface_hover)
+                                                    .border_color(pal.border_strong)
+                                            })
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(
+                                                div()
+                                                    .text_lg()
+                                                    .font_weight(FontWeight::BOLD)
+                                                    .text_color(tile_color)
+                                                    .child(initial),
+                                            ),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(pal.text_secondary)
+                                            .child(sc.label.clone()),
+                                    )
+                            }))
+                            // Dashed-look "+ Add" tile matching omara-preview.png
+                            .child(
+                                div()
+                                    .id("ntp-add-shortcut-tile")
+                                    .w(px(74.0))
+                                    .flex()
+                                    .flex_col()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.adding_shortcut = !this.adding_shortcut;
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .w(px(58.0))
+                                            .h(px(58.0))
+                                            .rounded(px(14.0))
+                                            .border_1()
+                                            .border_color(pal.border_strong)
+                                            .hover(|s| s.bg(pal.surface_hover))
+                                            .flex()
+                                            .items_center()
+                                            .justify_center()
+                                            .child(lucide("icons/plus.svg", 18.0, pal.text_muted)),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(pal.text_muted)
+                                            .child("Add"),
+                                    ),
+                            ),
+                    )
+                    // Optional inline Add Shortcut form
+                    .when(self.adding_shortcut, |el| {
+                        el.child(
+                            div()
+                                .w(px(580.0))
+                                .max_w_full()
+                                .p(px(12.0))
+                                .rounded(px(12.0))
+                                .bg(pal.ntp_surface)
+                                .border_1()
+                                .border_color(pal.border_strong)
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .w(px(150.0))
+                                        .h(px(32.0))
+                                        .px(px(8.0))
+                                        .rounded(px(8.0))
+                                        .bg(pal.omnibox)
+                                        .flex()
+                                        .items_center()
+                                        .text_color(pal.text_primary)
+                                        .child(
+                                            Input::new(&self.shortcut_name_input).appearance(false),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .h(px(32.0))
+                                        .px(px(8.0))
+                                        .rounded(px(8.0))
+                                        .bg(pal.omnibox)
+                                        .flex()
+                                        .items_center()
+                                        .text_color(pal.text_primary)
+                                        .child(
+                                            Input::new(&self.shortcut_url_input).appearance(false),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id("save-shortcut-btn")
+                                        .px(px(12.0))
+                                        .h(px(32.0))
+                                        .rounded(px(8.0))
+                                        .bg(pal.accent)
+                                        .hover(|s| s.bg(pal.accent_hover))
+                                        .flex()
+                                        .items_center()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.save_new_shortcut(window, cx);
+                                        }))
+                                        .child("Save"),
+                                ),
+                        )
+                    })
+                    // 4. Slim Horizontal Privacy Protection Status Card (exact match to omara-preview.png)
+                    .child(
+                        div()
+                            .w(px(580.0))
+                            .max_w_full()
+                            .px(px(16.0))
+                            .py(px(12.0))
+                            .rounded(px(12.0))
+                            .bg(pal.ntp_surface)
+                            .border_1()
+                            .border_color(pal.border)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .gap(px(12.0))
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(8.0))
+                                    .child(lucide(
+                                        "icons/shield-check.svg",
+                                        16.0,
+                                        if shields_on {
+                                            pal.shield_green
+                                        } else {
+                                            pal.text_muted
+                                        },
+                                    ))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(pal.text_primary)
+                                            .child(if shields_on {
+                                                "Privacy Protection is on"
+                                            } else {
+                                                "Privacy Protection is paused"
+                                            }),
+                                    )
+                                    .child(div().text_xs().text_color(pal.text_muted).child("·"))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(pal.text_secondary)
+                                            .child(format!(
+                                                "{total_blocked} ads & trackers blocked"
+                                            )),
+                                    )
+                                    .child(div().text_xs().text_color(pal.text_muted).child("·"))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(4.0))
+                                            .child(lucide("icons/lock.svg", 12.0, pal.text_muted))
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(pal.text_secondary)
+                                                    .child(format!("Rust Core ({rule_count})")),
+                                            ),
+                                    ),
                             )
                             .child(
                                 div()
+                                    .id("ntp-privacy-details")
                                     .text_xs()
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .text_color(pal.text_primary)
-                                    .child(sc.label.clone()),
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(pal.accent_text)
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.open_internal_tab(
+                                            TabKind::Shields,
+                                            "Privacy Protection",
+                                            "omara://shields",
+                                            window,
+                                            cx,
+                                        );
+                                    }))
+                                    .child("Details"),
+                            ),
+                    )
+                    // 5. Subtle Horizontal Divider + Minimal Bottom Action Row
+                    .child(
+                        div()
+                            .w(px(580.0))
+                            .max_w_full()
+                            .pt(px(14.0))
+                            .border_t_1()
+                            .border_color(pal.border)
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(16.0))
+                                    .child(self.ntp_footer_link(
+                                        "ntp-foot-dl",
+                                        "icons/download.svg",
+                                        "Downloads",
+                                        pal,
+                                        cx.listener(|this, _, window, cx| {
+                                            this.open_internal_tab(
+                                                TabKind::Downloads,
+                                                "Downloads",
+                                                "omara://downloads",
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                    ))
+                                    .child(self.ntp_footer_link(
+                                        "ntp-foot-hist",
+                                        "icons/globe.svg",
+                                        "History",
+                                        pal,
+                                        cx.listener(|this, _, window, cx| {
+                                            this.open_internal_tab(
+                                                TabKind::History,
+                                                "History",
+                                                "omara://history",
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                    ))
+                                    .child(self.ntp_footer_link(
+                                        "ntp-foot-bm",
+                                        "icons/star.svg",
+                                        "Bookmarks",
+                                        pal,
+                                        cx.listener(|this, _, window, cx| {
+                                            this.open_internal_tab(
+                                                TabKind::Bookmarks,
+                                                "Bookmarks",
+                                                "omara://bookmarks",
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                    ))
+                                    .child(self.ntp_footer_link(
+                                        "ntp-foot-set",
+                                        "icons/settings.svg",
+                                        "Settings",
+                                        pal,
+                                        cx.listener(|this, _, window, cx| {
+                                            this.open_internal_tab(
+                                                TabKind::Settings,
+                                                "Settings",
+                                                "omara://settings",
+                                                window,
+                                                cx,
+                                            );
+                                        }),
+                                    )),
                             )
-                    })),
-            )
-            // Live Privacy & Speed Counters
-            .child(
-                div()
-                    .w(px(620.0))
-                    .max_w_full()
-                    .p(px(14.0))
-                    .rounded(px(14.0))
-                    .bg(pal.surface_bg)
-                    .border_1()
-                    .border_color(pal.border)
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.0))
-                    .child(self.stat_cell("Ads Blocked", stats.ads_blocked.to_string(), pal))
-                    .child(self.stat_cell(
-                        "Trackers Stopped",
-                        stats.trackers_blocked.to_string(),
-                        pal,
-                    ))
-                    .child(self.stat_cell("Clean Links", stats.utm_stripped.to_string(), pal))
-                    .child(self.stat_cell("Pages Cleaned", stats.pages_cleaned.to_string(), pal)),
-            )
-            // Quick Tool Cards
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .child(self.pill_nav_btn("ntp-shields", "🛡 Rust Shields", pal, cx.listener(|this, _, window, cx| {
-                        this.open_internal_tab(TabKind::Shields, "Rust Shield Core", "omara://shields", window, cx);
-                    })))
-                    .child(self.pill_nav_btn("ntp-downloads", "↓ Downloads", pal, cx.listener(|this, _, window, cx| {
-                        this.open_internal_tab(TabKind::Downloads, "Downloads", "omara://downloads", window, cx);
-                    })))
-                    .child(self.pill_nav_btn("ntp-bookmarks", "★ Bookmarks", pal, cx.listener(|this, _, window, cx| {
-                        this.open_internal_tab(TabKind::Bookmarks, "Bookmarks", "omara://bookmarks", window, cx);
-                    })))
-                    .child(self.pill_nav_btn("ntp-settings", "⚙ Settings", pal, cx.listener(|this, _, window, cx| {
-                        this.open_internal_tab(TabKind::Settings, "Settings", "omara://settings", window, cx);
-                    }))),
+                            .child(self.ntp_footer_link(
+                                "ntp-foot-customize",
+                                "icons/palette.svg",
+                                "Customize",
+                                pal,
+                                cx.listener(|this, _, _, cx| {
+                                    this.toggle_customize_panel(cx);
+                                }),
+                            )),
+                    ),
             )
     }
 
-    fn stat_cell(&self, label: &'static str, value: String, pal: OmaraPalette) -> impl IntoElement {
-        div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(2.0))
-            .child(
-                div()
-                    .text_lg()
-                    .font_weight(FontWeight::BOLD)
-                    .text_color(pal.text_primary)
-                    .child(value),
-            )
-            .child(div().text_xs().text_color(pal.text_muted).child(label))
-    }
-
-    fn pill_nav_btn(
+    fn ntp_footer_link(
         &self,
         id: &'static str,
+        icon_path: &'static str,
         label: &'static str,
         pal: OmaraPalette,
         on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
     ) -> impl IntoElement {
         div()
             .id(id)
-            .px(px(12.0))
-            .py(px(7.0))
-            .rounded(px(10.0))
-            .bg(pal.surface_bg)
-            .border_1()
-            .border_color(pal.border)
-            .hover(|s| s.bg(pal.surface_hover).border_color(pal.border_strong))
+            .px(px(6.0))
+            .py(px(4.0))
+            .rounded(px(6.0))
+            .hover(|s| s.bg(pal.surface_hover))
+            .flex()
+            .items_center()
+            .gap(px(5.0))
             .text_xs()
             .font_weight(FontWeight::MEDIUM)
             .text_color(pal.text_secondary)
             .cursor_pointer()
             .on_click(on_click)
+            .child(lucide(icon_path, 13.0, pal.text_muted))
             .child(label)
     }
 
+    // -------------------------------------------------------------------------
+    // Customize Omara Right Drawer (exact v1.6.0 theme swatches + Light/Dark!)
+    // -------------------------------------------------------------------------
+    fn render_customize_panel(&self, pal: OmaraPalette, cx: &mut Context<Self>) -> impl IntoElement {
+        let is_dark = self.persisted.theme == ThemeMode::WarmDark;
+        let current_color = self.persisted.color_theme;
+        let show_bm = self.persisted.show_bookmarks_bar;
+
+        div()
+            .w(px(310.0))
+            .h_full()
+            .bg(pal.toolbar)
+            .border_l_1()
+            .border_color(pal.border_strong)
+            .p(px(16.0))
+            .flex()
+            .flex_col()
+            .gap(px(18.0))
+            // Header
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .pb(px(10.0))
+                    .border_b_1()
+                    .border_color(pal.border)
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(8.0))
+                            .child(lucide("icons/palette.svg", 16.0, pal.accent))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(pal.text_primary)
+                                    .child("Customize Omara"),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .id("close-customize-btn")
+                            .w(px(26.0))
+                            .h(px(26.0))
+                            .rounded(px(7.0))
+                            .hover(|s| s.bg(pal.toolbar_hover))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_customize_panel(cx);
+                            }))
+                            .child(lucide("icons/x.svg", 14.0, pal.text_muted)),
+                    ),
+            )
+            // Appearance Mode (Light / Dark)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.text_secondary)
+                            .child("Appearance"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .gap(px(8.0))
+                            .child(
+                                div()
+                                    .id("cust-mode-light")
+                                    .flex_1()
+                                    .py(px(8.0))
+                                    .rounded(px(10.0))
+                                    .bg(if !is_dark { pal.accent_soft } else { pal.omnibox })
+                                    .border_1()
+                                    .border_color(if !is_dark { pal.accent } else { pal.border })
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap(px(6.0))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if !is_dark {
+                                        pal.accent_text
+                                    } else {
+                                        pal.text_secondary
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.persisted.theme = ThemeMode::WarmLight;
+                                        this.persist();
+                                        cx.notify();
+                                    }))
+                                    .child(lucide("icons/sun.svg", 14.0, pal.accent))
+                                    .child("Light"),
+                            )
+                            .child(
+                                div()
+                                    .id("cust-mode-dark")
+                                    .flex_1()
+                                    .py(px(8.0))
+                                    .rounded(px(10.0))
+                                    .bg(if is_dark { pal.accent_soft } else { pal.omnibox })
+                                    .border_1()
+                                    .border_color(if is_dark { pal.accent } else { pal.border })
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .gap(px(6.0))
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(if is_dark {
+                                        pal.accent_text
+                                    } else {
+                                        pal.text_secondary
+                                    })
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.persisted.theme = ThemeMode::WarmDark;
+                                        this.persist();
+                                        cx.notify();
+                                    }))
+                                    .child(lucide("icons/moon.svg", 14.0, pal.accent))
+                                    .child("Dark"),
+                            ),
+                    ),
+            )
+            // Color Themes (all 6 Omara v1.6.0 palettes with two-tone swatches)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(8.0))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(pal.text_secondary)
+                            .child("Color Theme"),
+                    )
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.0))
+                            .children(ColorThemeId::ALL.iter().enumerate().map(|(i, tid)| {
+                                let id = *tid;
+                                let selected = id == current_color;
+                                div()
+                                    .id(SharedString::from(format!("cust-theme-{i}")))
+                                    .px(px(10.0))
+                                    .py(px(8.0))
+                                    .rounded(px(10.0))
+                                    .bg(if selected { pal.accent_soft } else { pal.ntp_surface })
+                                    .border_1()
+                                    .border_color(if selected { pal.accent } else { pal.border })
+                                    .hover(|s| s.bg(pal.surface_hover))
+                                    .flex()
+                                    .items_center()
+                                    .justify_between()
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        this.persisted.color_theme = id;
+                                        this.persist();
+                                        cx.notify();
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(10.0))
+                                            .child(
+                                                div()
+                                                    .w(px(22.0))
+                                                    .h(px(22.0))
+                                                    .rounded_full()
+                                                    .border_1()
+                                                    .border_color(pal.border_strong)
+                                                    .bg(rgb(id.swatch_frame_hex()))
+                                                    .flex()
+                                                    .items_center()
+                                                    .justify_center()
+                                                    .child(
+                                                        div()
+                                                            .w(px(10.0))
+                                                            .h(px(10.0))
+                                                            .rounded_full()
+                                                            .bg(rgb(id.swatch_accent_hex())),
+                                                    ),
+                                            )
+                                            .child(
+                                                div()
+                                                    .text_xs()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .text_color(pal.text_primary)
+                                                    .child(id.name()),
+                                            ),
+                                    )
+                                    .when(selected, |el| {
+                                        el.child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(pal.accent_text)
+                                                .child("Active"),
+                                        )
+                                    })
+                            })),
+                    ),
+            )
+            // Bookmarks bar toggle
+            .child(
+                div()
+                    .id("cust-bm-bar-toggle")
+                    .px(px(12.0))
+                    .py(px(10.0))
+                    .rounded(px(10.0))
+                    .bg(pal.ntp_surface)
+                    .border_1()
+                    .border_color(pal.border)
+                    .hover(|s| s.bg(pal.surface_hover))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .cursor_pointer()
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.persisted.show_bookmarks_bar = !this.persisted.show_bookmarks_bar;
+                        this.persist();
+                        cx.notify();
+                    }))
+                    .child(
+                        div()
+                            .text_xs()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(pal.text_primary)
+                            .child("Show Favorites Bar"),
+                    )
+                    .child(
+                        div()
+                            .px(px(8.0))
+                            .py(px(2.0))
+                            .rounded_full()
+                            .bg(if show_bm { pal.shield_soft } else { pal.omnibox })
+                            .text_xs()
+                            .font_weight(FontWeight::BOLD)
+                            .text_color(if show_bm {
+                                pal.shield_green
+                            } else {
+                                pal.text_muted
+                            })
+                            .child(if show_bm { "ON" } else { "OFF" }),
+                    ),
+            )
+    }
+
+    // -------------------------------------------------------------------------
+    // Internal Pages (Omara Search, Shields, Bookmarks, History, Downloads, Settings)
+    // -------------------------------------------------------------------------
     fn render_search_results_page(
         &self,
         tab: &BrowserTab,
@@ -1862,8 +2528,8 @@ impl OmaraBrowserView {
 
         div()
             .size_full()
-            .bg(pal.window_bg)
-            .px(px(32.0))
+            .bg(pal.ntp_bg)
+            .px(px(36.0))
             .py(px(24.0))
             .flex()
             .flex_col()
@@ -1877,20 +2543,26 @@ impl OmaraBrowserView {
                     .child(
                         div()
                             .flex()
-                            .flex_col()
-                            .gap(px(2.0))
+                            .items_center()
+                            .gap(px(10.0))
+                            .child(img(self.pangolin_logo.clone()).size(px(30.0)).rounded(px(8.0)))
                             .child(
                                 div()
-                                    .text_lg()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(pal.text_primary)
-                                    .child(format!("Omara Private Search: \"{query}\"")),
-                            )
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .text_color(pal.text_muted)
-                                    .child("Zero-cookie Rust search · No tracking profile"),
+                                    .flex()
+                                    .flex_col()
+                                    .child(
+                                        div()
+                                            .text_base()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(pal.text_primary)
+                                            .child(format!("Omara Private Search: \"{query}\"")),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(pal.text_muted)
+                                            .child("Zero-cookie Rust search · No tracking profile"),
+                                    ),
                             ),
                     )
                     .child(
@@ -1898,29 +2570,34 @@ impl OmaraBrowserView {
                             .flex()
                             .items_center()
                             .gap(px(6.0))
-                            .children([
-                                ("DuckDuckGo", SearchEngine::DuckDuckGo),
-                                ("Brave", SearchEngine::Brave),
-                                ("Wikipedia", SearchEngine::Wikipedia),
-                            ].into_iter().enumerate().map(|(i, (lbl, eng))| {
-                                let target = eng.search_url(&query);
-                                div()
-                                    .id(SharedString::from(format!("alt-eng-{i}")))
-                                    .px(px(10.0))
-                                    .py(px(5.0))
-                                    .rounded(px(8.0))
-                                    .bg(pal.surface_bg)
-                                    .border_1()
-                                    .border_color(pal.border)
-                                    .hover(|s| s.bg(pal.surface_hover))
-                                    .text_xs()
-                                    .text_color(pal.text_secondary)
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.navigate_active_tab(&target, window, cx);
-                                    }))
-                                    .child(lbl)
-                            })),
+                            .children(
+                                [
+                                    ("DuckDuckGo", SearchEngine::DuckDuckGo),
+                                    ("Brave", SearchEngine::Brave),
+                                    ("Wikipedia", SearchEngine::Wikipedia),
+                                ]
+                                .into_iter()
+                                .enumerate()
+                                .map(|(i, (lbl, eng))| {
+                                    let target = eng.search_url(&query);
+                                    div()
+                                        .id(SharedString::from(format!("alt-eng-{i}")))
+                                        .px(px(10.0))
+                                        .py(px(5.0))
+                                        .rounded(px(8.0))
+                                        .bg(pal.ntp_surface)
+                                        .border_1()
+                                        .border_color(pal.border)
+                                        .hover(|s| s.bg(pal.surface_hover))
+                                        .text_xs()
+                                        .text_color(pal.text_secondary)
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.navigate_active_tab(&target, window, cx);
+                                        }))
+                                        .child(lbl)
+                                }),
+                            ),
                     ),
             )
             .when(tab.search_loading, |el| {
@@ -1928,7 +2605,9 @@ impl OmaraBrowserView {
                     div()
                         .p(px(16.0))
                         .rounded(px(12.0))
-                        .bg(pal.surface_bg)
+                        .bg(pal.ntp_surface)
+                        .border_1()
+                        .border_color(pal.border)
                         .text_sm()
                         .text_color(pal.text_secondary)
                         .child("Searching privately without cookies..."),
@@ -1947,7 +2626,7 @@ impl OmaraBrowserView {
                             .id(SharedString::from(format!("search-res-{i}")))
                             .p(px(14.0))
                             .rounded(px(12.0))
-                            .bg(pal.surface_bg)
+                            .bg(pal.ntp_surface)
                             .border_1()
                             .border_color(pal.border)
                             .hover(|s| s.bg(pal.surface_hover).border_color(pal.accent))
@@ -1971,7 +2650,7 @@ impl OmaraBrowserView {
                                             .bg(pal.accent_soft)
                                             .text_xs()
                                             .font_weight(FontWeight::SEMIBOLD)
-                                            .text_color(pal.accent)
+                                            .text_color(pal.accent_text)
                                             .child(item.source.clone()),
                                     )
                                     .child(
@@ -2002,20 +2681,20 @@ impl OmaraBrowserView {
         let s = &self.persisted.shields;
         let rule_count = self.shield_engine.rule_count();
         let toggles: &[(&'static str, &'static str, bool)] = &[
-            ("enabled", "Master Rust Shield Core (EasyList + Privacy)", s.enabled),
+            ("enabled", "Omara Ad Blocker & Rust Shield Core (Master Switch)", s.enabled),
             ("block_ads", "Block Ads, Banners & YouTube Promos", s.block_ads),
             ("block_trackers", "Stop Hidden Trackers & Analytics", s.block_trackers),
-            ("block_social", "Block Social Media Tracking Widgets", s.block_social),
-            ("block_cookie_nags", "Hide Annoying Cookie Consent Pop-Ups", s.block_cookie_nags),
-            ("strip_utm", "Strip UTM / fbclid / gclid Tracking Parameters", s.strip_utm),
-            ("https_only", "Upgrade HTTP Connections to HTTPS Automatically", s.https_only),
-            ("family_safe", "Family-Safe Filter (Kids & Shared Devices)", s.family_safe),
+            ("block_social", "Block Social Media Trackers", s.block_social),
+            ("block_cookie_nags", "Hide Cookie Consent Pop-Up Banners", s.block_cookie_nags),
+            ("strip_utm", "Clean Tracking Codes from Links (UTM / fbclid)", s.strip_utm),
+            ("https_only", "Always Use Secure Connections (HTTPS)", s.https_only),
+            ("family_safe", "Family-Safe Mode (Kids & Shared Devices)", s.family_safe),
         ];
 
         div()
             .size_full()
-            .bg(pal.window_bg)
-            .px(px(32.0))
+            .bg(pal.ntp_bg)
+            .px(px(36.0))
             .py(px(24.0))
             .flex()
             .flex_col()
@@ -2027,29 +2706,38 @@ impl OmaraBrowserView {
                     .gap(px(4.0))
                     .child(
                         div()
-                            .text_xs()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(pal.shield_green)
-                            .child(format!("Native Compiled Rust Engine · {rule_count} Rules Loaded")),
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
+                            .child(lucide("icons/shield-check.svg", 15.0, pal.shield_green))
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(pal.shield_green)
+                                    .child(format!(
+                                        "Compiled Rust Shield Core · {rule_count} Rules Active"
+                                    )),
+                            ),
                     )
                     .child(
                         div()
                             .text_2xl()
                             .font_weight(FontWeight::BOLD)
                             .text_color(pal.text_primary)
-                            .child("Omara Rust Ad Blocker & Privacy Shield"),
+                            .child("Omara Ad Blocker & Privacy"),
                     ),
             )
             .child(
                 div()
                     .rounded(px(14.0))
-                    .bg(pal.surface_bg)
+                    .bg(pal.ntp_surface)
                     .border_1()
                     .border_color(pal.border)
-                    .p(px(14.0))
+                    .p(px(12.0))
                     .flex()
                     .flex_col()
-                    .gap(px(8.0))
+                    .gap(px(4.0))
                     .children(toggles.iter().map(|(key, label, active)| {
                         let key_str = *key;
                         let is_on = *active;
@@ -2058,7 +2746,7 @@ impl OmaraBrowserView {
                             .px(px(10.0))
                             .py(px(8.0))
                             .rounded(px(9.0))
-                            .hover(|s| s.bg(pal.surface_hover))
+                            .hover(|st| st.bg(pal.surface_hover))
                             .flex()
                             .items_center()
                             .justify_between()
@@ -2080,18 +2768,13 @@ impl OmaraBrowserView {
                                 this.persist();
                                 cx.notify();
                             }))
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .text_color(pal.text_primary)
-                                    .child(*label),
-                            )
+                            .child(div().text_sm().text_color(pal.text_primary).child(*label))
                             .child(
                                 div()
                                     .px(px(10.0))
                                     .py(px(3.0))
                                     .rounded_full()
-                                    .bg(if is_on { pal.shield_soft } else { pal.input_bg })
+                                    .bg(if is_on { pal.shield_soft } else { pal.omnibox })
                                     .text_xs()
                                     .font_weight(FontWeight::BOLD)
                                     .text_color(if is_on {
@@ -2103,11 +2786,10 @@ impl OmaraBrowserView {
                             )
                     })),
             )
-            // Custom blocked domains box
             .child(
                 div()
                     .rounded(px(14.0))
-                    .bg(pal.surface_bg)
+                    .bg(pal.ntp_surface)
                     .border_1()
                     .border_color(pal.border)
                     .p(px(14.0))
@@ -2119,7 +2801,7 @@ impl OmaraBrowserView {
                             .text_sm()
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_color(pal.text_primary)
-                            .child("Custom Blocked Domains"),
+                            .child("Blocked Websites List"),
                     )
                     .child(
                         div()
@@ -2132,9 +2814,9 @@ impl OmaraBrowserView {
                                     .h(px(34.0))
                                     .px(px(10.0))
                                     .rounded(px(9.0))
-                                    .bg(pal.input_bg)
+                                    .bg(pal.omnibox)
                                     .border_1()
-                                    .border_color(pal.border_strong)
+                                    .border_color(pal.border)
                                     .flex()
                                     .items_center()
                                     .text_color(pal.text_primary)
@@ -2147,12 +2829,12 @@ impl OmaraBrowserView {
                                     .h(px(34.0))
                                     .rounded(px(9.0))
                                     .bg(pal.accent)
-                                    .hover(|s| s.bg(pal.accent_hover))
+                                    .hover(|st| st.bg(pal.accent_hover))
                                     .flex()
                                     .items_center()
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(gpui_kit::rgb(0xffffff))
+                                    .text_color(rgb(0xffffff))
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         let val =
@@ -2167,29 +2849,36 @@ impl OmaraBrowserView {
                             .flex()
                             .flex_wrap()
                             .gap(px(6.0))
-                            .children(self.persisted.shields.custom_blocked_domains.iter().enumerate().map(|(i, dom)| {
-                                let d = dom.clone();
-                                div()
-                                    .id(SharedString::from(format!("rm-dom-{i}")))
-                                    .px(px(10.0))
-                                    .py(px(4.0))
-                                    .rounded_full()
-                                    .bg(pal.burn_soft)
-                                    .text_xs()
-                                    .text_color(pal.burn_red)
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.persisted
-                                            .shields
-                                            .custom_blocked_domains
-                                            .retain(|x| x != &d);
-                                        this.shield_engine
-                                            .update_preferences(&this.persisted.shields);
-                                        this.persist();
-                                        cx.notify();
-                                    }))
-                                    .child(format!("{dom} ×"))
-                            })),
+                            .children(
+                                self.persisted
+                                    .shields
+                                    .custom_blocked_domains
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, dom)| {
+                                        let d = dom.clone();
+                                        div()
+                                            .id(SharedString::from(format!("rm-dom-{i}")))
+                                            .px(px(10.0))
+                                            .py(px(4.0))
+                                            .rounded_full()
+                                            .bg(pal.burn_soft)
+                                            .text_xs()
+                                            .text_color(pal.burn_red)
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.persisted
+                                                    .shields
+                                                    .custom_blocked_domains
+                                                    .retain(|x| x != &d);
+                                                this.shield_engine
+                                                    .update_preferences(&this.persisted.shields);
+                                                this.persist();
+                                                cx.notify();
+                                            }))
+                                            .child(format!("{dom} ×"))
+                                    }),
+                            ),
                     ),
             )
     }
@@ -2197,8 +2886,8 @@ impl OmaraBrowserView {
     fn render_bookmarks_page(&self, pal: OmaraPalette, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
-            .bg(pal.window_bg)
-            .px(px(32.0))
+            .bg(pal.ntp_bg)
+            .px(px(36.0))
             .py(px(24.0))
             .flex()
             .flex_col()
@@ -2222,7 +2911,7 @@ impl OmaraBrowserView {
                             .id(SharedString::from(format!("bm-row-{bm_id}")))
                             .p(px(12.0))
                             .rounded(px(12.0))
-                            .bg(pal.surface_bg)
+                            .bg(pal.ntp_surface)
                             .border_1()
                             .border_color(pal.border)
                             .hover(|s| s.bg(pal.surface_hover))
@@ -2277,8 +2966,8 @@ impl OmaraBrowserView {
     fn render_history_page(&self, pal: OmaraPalette, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
-            .bg(pal.window_bg)
-            .px(px(32.0))
+            .bg(pal.ntp_bg)
+            .px(px(36.0))
             .py(px(24.0))
             .flex()
             .flex_col()
@@ -2319,7 +3008,9 @@ impl OmaraBrowserView {
                     div()
                         .p(px(20.0))
                         .rounded(px(12.0))
-                        .bg(pal.surface_bg)
+                        .bg(pal.ntp_surface)
+                        .border_1()
+                        .border_color(pal.border)
                         .text_sm()
                         .text_color(pal.text_muted)
                         .child("No local browsing history yet — your activity never leaves this device."),
@@ -2337,7 +3028,7 @@ impl OmaraBrowserView {
                             .id(SharedString::from(format!("hist-row-{hid}")))
                             .p(px(12.0))
                             .rounded(px(12.0))
-                            .bg(pal.surface_bg)
+                            .bg(pal.ntp_surface)
                             .border_1()
                             .border_color(pal.border)
                             .hover(|s| s.bg(pal.surface_hover))
@@ -2368,8 +3059,8 @@ impl OmaraBrowserView {
     fn render_downloads_page(&self, pal: OmaraPalette, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .size_full()
-            .bg(pal.window_bg)
-            .px(px(32.0))
+            .bg(pal.ntp_bg)
+            .px(px(36.0))
             .py(px(24.0))
             .flex()
             .flex_col()
@@ -2397,14 +3088,18 @@ impl OmaraBrowserView {
                                     .px(px(12.0))
                                     .py(px(6.0))
                                     .rounded(px(9.0))
-                                    .bg(pal.surface_bg)
+                                    .bg(pal.ntp_surface)
                                     .border_1()
                                     .border_color(pal.border)
                                     .hover(|s| s.bg(pal.surface_hover))
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
                                     .text_xs()
                                     .text_color(pal.text_primary)
                                     .cursor_pointer()
                                     .on_click(|_, _, _| open_downloads_folder_native())
+                                    .child(lucide("icons/folder.svg", 13.0, pal.text_secondary))
                                     .child("Open Downloads Folder"),
                             )
                             .child(
@@ -2430,7 +3125,6 @@ impl OmaraBrowserView {
                             ),
                     ),
             )
-            // Direct private file URL downloader
             .child(
                 div()
                     .flex()
@@ -2442,7 +3136,7 @@ impl OmaraBrowserView {
                             .h(px(36.0))
                             .px(px(12.0))
                             .rounded(px(10.0))
-                            .bg(pal.surface_bg)
+                            .bg(pal.ntp_surface)
                             .border_1()
                             .border_color(pal.border_strong)
                             .flex()
@@ -2462,7 +3156,7 @@ impl OmaraBrowserView {
                             .items_center()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(gpui_kit::rgb(0xffffff))
+                            .text_color(rgb(0xffffff))
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, window, cx| {
                                 let url = this.download_url_input.read(cx).value().to_string();
@@ -2476,7 +3170,9 @@ impl OmaraBrowserView {
                     div()
                         .p(px(20.0))
                         .rounded(px(12.0))
-                        .bg(pal.surface_bg)
+                        .bg(pal.ntp_surface)
+                        .border_1()
+                        .border_color(pal.border)
                         .text_sm()
                         .text_color(pal.text_muted)
                         .child("No downloads yet. Files saved from websites or pasted above will appear here."),
@@ -2490,14 +3186,12 @@ impl OmaraBrowserView {
                     .children(self.persisted.downloads.iter().take(12).map(|dl| {
                         let path = dl.path.clone();
                         let status_text = match dl.status {
-                            DownloadStatus::InProgress => format!(
-                                "Downloading · {}",
-                                format_bytes(dl.bytes_received)
-                            ),
-                            DownloadStatus::Completed => format!(
-                                "Saved · {}",
-                                format_bytes(dl.bytes_received)
-                            ),
+                            DownloadStatus::InProgress => {
+                                format!("Downloading · {}", format_bytes(dl.bytes_received))
+                            }
+                            DownloadStatus::Completed => {
+                                format!("Saved · {}", format_bytes(dl.bytes_received))
+                            }
                             DownloadStatus::Removed => "Removed from disk".into(),
                             DownloadStatus::Failed => dl
                                 .error
@@ -2510,7 +3204,7 @@ impl OmaraBrowserView {
                         div()
                             .p(px(12.0))
                             .rounded(px(12.0))
-                            .bg(pal.surface_bg)
+                            .bg(pal.ntp_surface)
                             .border_1()
                             .border_color(pal.border)
                             .flex()
@@ -2550,7 +3244,7 @@ impl OmaraBrowserView {
                                         .bg(pal.accent_soft)
                                         .text_xs()
                                         .font_weight(FontWeight::SEMIBOLD)
-                                        .text_color(pal.accent)
+                                        .text_color(pal.accent_text)
                                         .cursor_pointer()
                                         .on_click(move |_, _, _| open_file_native(&path))
                                         .child("Open file"),
@@ -2567,8 +3261,8 @@ impl OmaraBrowserView {
 
         div()
             .size_full()
-            .bg(pal.window_bg)
-            .px(px(32.0))
+            .bg(pal.ntp_bg)
+            .px(px(36.0))
             .py(px(24.0))
             .flex()
             .flex_col()
@@ -2576,28 +3270,55 @@ impl OmaraBrowserView {
             .child(
                 div()
                     .flex()
-                    .flex_col()
-                    .gap(px(2.0))
+                    .items_center()
+                    .justify_between()
                     .child(
                         div()
-                            .text_2xl()
-                            .font_weight(FontWeight::BOLD)
-                            .text_color(pal.text_primary)
-                            .child("Omara Settings"),
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .child(
+                                div()
+                                    .text_2xl()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(pal.text_primary)
+                                    .child("Omara Settings"),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(pal.text_muted)
+                                    .child("Omara Private Browser v2.1.0 · 100% Rust + GPUI Native Engine"),
+                            ),
                     )
                     .child(
                         div()
+                            .id("settings-open-customize")
+                            .px(px(12.0))
+                            .py(px(7.0))
+                            .rounded(px(9.0))
+                            .bg(pal.accent)
+                            .hover(|s| s.bg(pal.accent_hover))
+                            .flex()
+                            .items_center()
+                            .gap(px(6.0))
                             .text_xs()
-                            .text_color(pal.text_muted)
-                            .child("Omara Private Browser v2.0.0 · 100% Rust + GPUI Native Engine"),
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(rgb(0xffffff))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.toggle_customize_panel(cx);
+                            }))
+                            .child(lucide("icons/palette.svg", 13.0, rgb(0xffffff).into()))
+                            .child("Customize Appearance"),
                     ),
             )
-            // Search Engine Picker (all 8 engines)
+            // Search Engine Picker
             .child(
                 div()
                     .p(px(16.0))
                     .rounded(px(14.0))
-                    .bg(pal.surface_bg)
+                    .bg(pal.ntp_surface)
                     .border_1()
                     .border_color(pal.border)
                     .flex()
@@ -2623,13 +3344,13 @@ impl OmaraBrowserView {
                                     .px(px(12.0))
                                     .py(px(7.0))
                                     .rounded(px(9.0))
-                                    .bg(if selected { pal.accent } else { pal.input_bg })
+                                    .bg(if selected { pal.accent } else { pal.omnibox })
                                     .border_1()
                                     .border_color(if selected { pal.accent } else { pal.border })
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(if selected {
-                                        gpui_kit::rgb(0xffffff).into()
+                                        rgb(0xffffff).into()
                                     } else {
                                         pal.text_primary
                                     })
@@ -2651,7 +3372,7 @@ impl OmaraBrowserView {
                 div()
                     .p(px(16.0))
                     .rounded(px(14.0))
-                    .bg(pal.surface_bg)
+                    .bg(pal.ntp_surface)
                     .border_1()
                     .border_color(pal.border)
                     .flex()
@@ -2669,43 +3390,51 @@ impl OmaraBrowserView {
                             .flex()
                             .flex_wrap()
                             .gap(px(8.0))
-                            .children([(1u64, "1 min"), (3, "3 min"), (5, "5 min"), (15, "15 min"), (0, "Off")].into_iter().map(|(mins, lbl)| {
-                                let selected = mins == current_sleep;
-                                div()
-                                    .id(SharedString::from(format!("set-sleep-{mins}")))
-                                    .px(px(12.0))
-                                    .py(px(7.0))
-                                    .rounded(px(9.0))
-                                    .bg(if selected { pal.shield_soft } else { pal.input_bg })
-                                    .border_1()
-                                    .border_color(if selected {
-                                        pal.shield_green
-                                    } else {
-                                        pal.border
-                                    })
-                                    .text_xs()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_color(if selected {
-                                        pal.shield_green
-                                    } else {
-                                        pal.text_primary
-                                    })
-                                    .cursor_pointer()
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.persisted.sleep_minutes = mins;
-                                        this.persist();
-                                        cx.notify();
-                                    }))
-                                    .child(lbl)
-                            })),
+                            .children(
+                                [(1u64, "1 min"), (3, "3 min"), (5, "5 min"), (15, "15 min"), (0, "Off")]
+                                    .into_iter()
+                                    .map(|(mins, lbl)| {
+                                        let selected = mins == current_sleep;
+                                        div()
+                                            .id(SharedString::from(format!("set-sleep-{mins}")))
+                                            .px(px(12.0))
+                                            .py(px(7.0))
+                                            .rounded(px(9.0))
+                                            .bg(if selected {
+                                                pal.shield_soft
+                                            } else {
+                                                pal.omnibox
+                                            })
+                                            .border_1()
+                                            .border_color(if selected {
+                                                pal.shield_green
+                                            } else {
+                                                pal.border
+                                            })
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(if selected {
+                                                pal.shield_green
+                                            } else {
+                                                pal.text_primary
+                                            })
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.persisted.sleep_minutes = mins;
+                                                this.persist();
+                                                cx.notify();
+                                            }))
+                                            .child(lbl)
+                                    }),
+                            ),
                     ),
             )
-            // AI Side Panel Default Provider
+            // AI Side Panel Provider
             .child(
                 div()
                     .p(px(16.0))
                     .rounded(px(14.0))
-                    .bg(pal.surface_bg)
+                    .bg(pal.ntp_surface)
                     .border_1()
                     .border_color(pal.border)
                     .flex()
@@ -2731,13 +3460,13 @@ impl OmaraBrowserView {
                                     .px(px(12.0))
                                     .py(px(7.0))
                                     .rounded(px(9.0))
-                                    .bg(if selected { pal.accent } else { pal.input_bg })
+                                    .bg(if selected { pal.accent } else { pal.omnibox })
                                     .border_1()
                                     .border_color(if selected { pal.accent } else { pal.border })
                                     .text_xs()
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(if selected {
-                                        gpui_kit::rgb(0xffffff).into()
+                                        rgb(0xffffff).into()
                                     } else {
                                         pal.text_primary
                                     })
@@ -2757,12 +3486,11 @@ impl OmaraBrowserView {
         div()
             .w(px(380.0))
             .h_full()
-            .bg(pal.toolbar_bg)
+            .bg(pal.toolbar)
             .border_l_1()
             .border_color(pal.border_strong)
             .flex()
             .flex_col()
-            // Provider switcher header
             .child(
                 div()
                     .p(px(10.0))
@@ -2778,25 +3506,33 @@ impl OmaraBrowserView {
                             .justify_between()
                             .child(
                                 div()
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(pal.text_primary)
-                                    .child(format!("✦ {} Side Panel", current.name())),
+                                    .flex()
+                                    .items_center()
+                                    .gap(px(6.0))
+                                    .child(lucide("icons/sparkles.svg", 14.0, pal.accent))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(pal.text_primary)
+                                            .child(current.name()),
+                                    ),
                             )
                             .child(
                                 div()
                                     .id("close-ai-panel-btn")
-                                    .px(px(7.0))
-                                    .py(px(3.0))
+                                    .w(px(24.0))
+                                    .h(px(24.0))
                                     .rounded(px(6.0))
-                                    .text_xs()
-                                    .text_color(pal.text_muted)
-                                    .hover(|s| s.bg(pal.surface_hover).text_color(pal.text_primary))
+                                    .hover(|s| s.bg(pal.toolbar_hover))
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.toggle_ai_panel(window, cx);
                                     }))
-                                    .child("×"),
+                                    .child(lucide("icons/x.svg", 13.0, pal.text_muted)),
                             ),
                     )
                     .child(
@@ -2812,11 +3548,11 @@ impl OmaraBrowserView {
                                     .px(px(8.0))
                                     .py(px(4.0))
                                     .rounded(px(7.0))
-                                    .bg(if sel { pal.accent } else { pal.surface_bg })
+                                    .bg(if sel { pal.accent } else { pal.omnibox })
                                     .text_xs()
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(if sel {
-                                        gpui_kit::rgb(0xffffff).into()
+                                        rgb(0xffffff).into()
                                     } else {
                                         pal.text_secondary
                                     })
@@ -2828,24 +3564,36 @@ impl OmaraBrowserView {
                             })),
                     ),
             )
-            // Native OS WebView for the selected AI provider
             .child(div().flex_1().w_full().min_h_0().children(self.ai_webview.clone()))
     }
 
+    // -------------------------------------------------------------------------
+    // Floating Popovers (Suggestions, Shields, Downloads, Burn, Menu, Tab Search)
+    // -------------------------------------------------------------------------
     fn render_popovers(&self, pal: OmaraPalette, cx: &mut Context<Self>) -> impl IntoElement {
-        let mut layer = div().absolute().inset_0();
+        let mut layer = div()
+            .id("popover-backdrop")
+            .absolute()
+            .inset_0()
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.active_popover = None;
+                this.suggestions_open = false;
+                this.sync_native_webview_visibility(cx);
+                cx.notify();
+            }));
 
-        // Live Zero-Cookie Suggestions Dropdown
         if self.suggestions_open && !self.suggestions.is_empty() {
             layer = layer.child(
                 div()
+                    .id("suggestions-card")
+                    .on_click(|_, _, cx| cx.stop_propagation())
                     .absolute()
                     .top(px(6.0))
-                    .left(px(160.0))
-                    .w(px(480.0))
+                    .left(px(150.0))
+                    .w(px(520.0))
                     .max_w_full()
                     .rounded(px(14.0))
-                    .bg(pal.surface_bg)
+                    .bg(pal.ntp_surface)
                     .border_1()
                     .border_color(pal.border_strong)
                     .p(px(6.0))
@@ -2867,27 +3615,151 @@ impl OmaraBrowserView {
                             .text_color(pal.text_primary)
                             .cursor_pointer()
                             .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
                                 this.suggestions_open = false;
                                 this.navigate_active_tab(&s, window, cx);
                             }))
-                            .child(div().text_color(pal.accent).child("⌕"))
+                            .child(lucide("icons/search.svg", 13.0, pal.accent))
                             .child(item.clone())
                     })),
             );
         }
 
         match self.active_popover {
+            Some(ActivePopover::TabSearch) => {
+                layer = layer.child(
+                    div()
+                        .id("tab-search-pop")
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .absolute()
+                        .top(px(4.0))
+                        .left(px(12.0))
+                        .w(px(280.0))
+                        .rounded(px(14.0))
+                        .bg(pal.ntp_surface)
+                        .border_1()
+                        .border_color(pal.border_strong)
+                        .p(px(10.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.0))
+                        .child(
+                            div()
+                                .px(px(6.0))
+                                .pb(px(6.0))
+                                .border_b_1()
+                                .border_color(pal.border)
+                                .text_xs()
+                                .font_weight(FontWeight::BOLD)
+                                .text_color(pal.text_primary)
+                                .child(format!("Open Tabs ({})", self.tabs.len())),
+                        )
+                        .children(self.tabs.iter().map(|t| {
+                            let tid = t.id;
+                            let is_cur = tid == self.active_tab_id;
+                            div()
+                                .id(SharedString::from(format!("ts-item-{tid}")))
+                                .px(px(8.0))
+                                .py(px(6.0))
+                                .rounded(px(8.0))
+                                .bg(if is_cur { pal.accent_soft } else { rgba(0x00000000).into() })
+                                .hover(|s| s.bg(pal.surface_hover))
+                                .flex()
+                                .items_center()
+                                .gap(px(7.0))
+                                .text_xs()
+                                .text_color(pal.text_primary)
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.select_tab(tid, window, cx);
+                                }))
+                                .child(lucide("icons/globe.svg", 13.0, pal.text_muted))
+                                .child(t.title.clone())
+                        })),
+                );
+            }
+            Some(ActivePopover::Menu) => {
+                let is_dark = self.persisted.theme == ThemeMode::WarmDark;
+                layer = layer.child(
+                    div()
+                        .id("browser-menu-pop")
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .absolute()
+                        .top(px(6.0))
+                        .right(px(14.0))
+                        .w(px(230.0))
+                        .rounded(px(14.0))
+                        .bg(pal.ntp_surface)
+                        .border_1()
+                        .border_color(pal.border_strong)
+                        .p(px(6.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.0))
+                        .child(self.menu_row("menu-newtab", "icons/plus.svg", "New Tab", pal, cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.open_new_tab(window, cx);
+                        })))
+                        .child(self.menu_row("menu-history", "icons/globe.svg", "History", pal, cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.open_internal_tab(TabKind::History, "History", "omara://history", window, cx);
+                        })))
+                        .child(self.menu_row("menu-bookmarks", "icons/star.svg", "Bookmarks", pal, cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.open_internal_tab(TabKind::Bookmarks, "Bookmarks", "omara://bookmarks", window, cx);
+                        })))
+                        .child(self.menu_row("menu-downloads", "icons/download.svg", "Downloads", pal, cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.open_internal_tab(TabKind::Downloads, "Downloads", "omara://downloads", window, cx);
+                        })))
+                        .child(self.menu_row("menu-shields", "icons/shield-check.svg", "Privacy Protection", pal, cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.open_internal_tab(TabKind::Shields, "Privacy Protection", "omara://shields", window, cx);
+                        })))
+                        .child(div().h(px(1.0)).my(px(4.0)).bg(pal.border))
+                        .child(self.menu_row(
+                            "menu-theme",
+                            if is_dark { "icons/sun.svg" } else { "icons/moon.svg" },
+                            if is_dark { "Switch to Light Mode" } else { "Switch to Dark Mode" },
+                            pal,
+                            cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.persisted.theme = match this.persisted.theme {
+                                    ThemeMode::WarmDark => ThemeMode::WarmLight,
+                                    ThemeMode::WarmLight => ThemeMode::WarmDark,
+                                };
+                                this.persist();
+                                this.active_popover = None;
+                                this.sync_native_webview_visibility(cx);
+                                cx.notify();
+                            }),
+                        ))
+                        .child(self.menu_row("menu-ram", "icons/zap.svg", "Sleep Idle Tabs (Trim RAM)", pal, cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.active_popover = None;
+                            this.sleep_idle_tabs(true, cx);
+                            this.sync_native_webview_visibility(cx);
+                        })))
+                        .child(self.menu_row("menu-settings", "icons/settings.svg", "Settings", pal, cx.listener(|this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.open_internal_tab(TabKind::Settings, "Settings", "omara://settings", window, cx);
+                        }))),
+                );
+            }
             Some(ActivePopover::Shields) => {
                 let stats = &self.persisted.stats;
                 let enabled = self.persisted.shields.enabled;
                 layer = layer.child(
                     div()
+                        .id("shields-pop")
+                        .on_click(|_, _, cx| cx.stop_propagation())
                         .absolute()
-                        .top(px(8.0))
-                        .left(px(160.0))
+                        .top(px(6.0))
+                        .right(px(90.0))
                         .w(px(310.0))
                         .rounded(px(16.0))
-                        .bg(pal.surface_bg)
+                        .bg(pal.ntp_surface)
                         .border_1()
                         .border_color(pal.border_strong)
                         .p(px(16.0))
@@ -2901,10 +3773,17 @@ impl OmaraBrowserView {
                                 .justify_between()
                                 .child(
                                     div()
-                                        .text_sm()
-                                        .font_weight(FontWeight::BOLD)
-                                        .text_color(pal.text_primary)
-                                        .child("Rust Shield Core"),
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(lucide("icons/shield-check.svg", 16.0, pal.shield_green))
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(pal.text_primary)
+                                                .child("Rust Shield Core"),
+                                        ),
                                 )
                                 .child(
                                     div()
@@ -2912,7 +3791,7 @@ impl OmaraBrowserView {
                                         .px(px(10.0))
                                         .py(px(4.0))
                                         .rounded_full()
-                                        .bg(if enabled { pal.shield_soft } else { pal.input_bg })
+                                        .bg(if enabled { pal.shield_soft } else { pal.omnibox })
                                         .text_xs()
                                         .font_weight(FontWeight::BOLD)
                                         .text_color(if enabled {
@@ -2922,6 +3801,7 @@ impl OmaraBrowserView {
                                         })
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
                                             this.persisted.shields.enabled =
                                                 !this.persisted.shields.enabled;
                                             this.shield_engine
@@ -2953,37 +3833,39 @@ impl OmaraBrowserView {
                                 .justify_center()
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(gpui_kit::rgb(0xffffff))
+                                .text_color(rgb(0xffffff))
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, window, cx| {
+                                    cx.stop_propagation();
                                     this.open_internal_tab(
                                         TabKind::Shields,
-                                        "Rust Shield Core",
+                                        "Privacy Protection",
                                         "omara://shields",
                                         window,
                                         cx,
                                     );
                                 }))
-                                .child("Open Full Rust Shield Settings"),
+                                .child("All Privacy Settings"),
                         ),
                 );
             }
             Some(ActivePopover::Downloads) => {
                 layer = layer.child(
                     div()
+                        .id("downloads-pop")
+                        .on_click(|_, _, cx| cx.stop_propagation())
                         .absolute()
-                        .top(px(8.0))
-                        .right(px(16.0))
-                        .w(px(340.0))
+                        .top(px(6.0))
+                        .right(px(60.0))
+                        .w(px(344.0))
                         .rounded(px(16.0))
-                        .bg(pal.surface_bg)
+                        .bg(pal.ntp_surface)
                         .border_1()
                         .border_color(pal.border_strong)
                         .p(px(14.0))
                         .flex()
                         .flex_col()
                         .gap(px(10.0))
-                        // Edge-style header: Downloads + Folder / See all
                         .child(
                             div()
                                 .flex()
@@ -3003,36 +3885,46 @@ impl OmaraBrowserView {
                                     div()
                                         .flex()
                                         .items_center()
-                                        .gap(px(6.0))
+                                        .gap(px(4.0))
                                         .child(
                                             div()
                                                 .id("pop-dl-folder")
-                                                .px(px(8.0))
-                                                .py(px(4.0))
+                                                .w(px(26.0))
+                                                .h(px(26.0))
                                                 .rounded(px(7.0))
                                                 .hover(|s| s.bg(pal.surface_hover))
-                                                .text_xs()
-                                                .text_color(pal.text_secondary)
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
-                                                .on_click(|_, _, _| open_downloads_folder_native())
-                                                .child("📁 Folder"),
+                                                .on_click(|_, _, cx| {
+                                                    cx.stop_propagation();
+                                                    open_downloads_folder_native();
+                                                })
+                                                .child(lucide(
+                                                    "icons/folder.svg",
+                                                    14.0,
+                                                    pal.text_secondary,
+                                                )),
                                         )
                                         .child(
                                             div()
                                                 .id("pop-dl-close")
-                                                .px(px(7.0))
-                                                .py(px(4.0))
+                                                .w(px(26.0))
+                                                .h(px(26.0))
                                                 .rounded(px(7.0))
                                                 .hover(|s| s.bg(pal.surface_hover))
-                                                .text_xs()
-                                                .text_color(pal.text_muted)
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
                                                 .cursor_pointer()
                                                 .on_click(cx.listener(|this, _, _, cx| {
+                                                    cx.stop_propagation();
                                                     this.active_popover = None;
                                                     this.sync_native_webview_visibility(cx);
                                                     cx.notify();
                                                 }))
-                                                .child("×"),
+                                                .child(lucide("icons/x.svg", 14.0, pal.text_muted)),
                                         ),
                                 ),
                         )
@@ -3091,9 +3983,12 @@ impl OmaraBrowserView {
                                                     )))
                                                     .text_xs()
                                                     .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(pal.accent)
+                                                    .text_color(pal.accent_text)
                                                     .cursor_pointer()
-                                                    .on_click(move |_, _, _| open_file_native(&path))
+                                                    .on_click(move |_, _, cx| {
+                                                        cx.stop_propagation();
+                                                        open_file_native(&path);
+                                                    })
                                                     .child("Open file"),
                                             )
                                         }),
@@ -3107,9 +4002,10 @@ impl OmaraBrowserView {
                                 .border_color(pal.border)
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(pal.accent)
+                                .text_color(pal.accent_text)
                                 .cursor_pointer()
                                 .on_click(cx.listener(|this, _, window, cx| {
+                                    cx.stop_propagation();
                                     this.open_internal_tab(
                                         TabKind::Downloads,
                                         "Downloads",
@@ -3118,7 +4014,7 @@ impl OmaraBrowserView {
                                         cx,
                                     );
                                 }))
-                                .child("See more downloads →"),
+                                .child("See more"),
                         ),
                 );
             }
@@ -3126,31 +4022,50 @@ impl OmaraBrowserView {
                 let count = self.tabs.len();
                 layer = layer.child(
                     div()
+                        .id("burn-pop")
+                        .on_click(|_, _, cx| cx.stop_propagation())
                         .absolute()
-                        .top(px(8.0))
-                        .right(px(12.0))
+                        .top(px(6.0))
+                        .right(px(140.0))
                         .w(px(300.0))
                         .rounded(px(16.0))
-                        .bg(pal.surface_bg)
+                        .bg(pal.ntp_surface)
                         .border_1()
-                        .border_color(pal.burn_red)
+                        .border_color(pal.border_strong)
                         .p(px(16.0))
                         .flex()
                         .flex_col()
-                        .gap(px(10.0))
+                        .gap(px(12.0))
                         .child(
                             div()
-                                .text_sm()
-                                .font_weight(FontWeight::BOLD)
-                                .text_color(pal.text_primary)
-                                .child("🔥 Burn tabs and data?"),
+                                .flex()
+                                .items_center()
+                                .gap(px(10.0))
+                                .child(
+                                    div()
+                                        .w(px(32.0))
+                                        .h(px(32.0))
+                                        .rounded(px(9.0))
+                                        .bg(pal.burn_soft)
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .child(lucide("icons/flame.svg", 16.0, pal.burn_red)),
+                                )
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(pal.text_primary)
+                                        .child("Burn tabs and data?"),
+                                ),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(pal.text_secondary)
                                 .child(format!(
-                                    "Closes all {count} open {} and instantly wipes local WebView caches, cookies, and history.",
+                                    "Closes all {count} open {} and clears local history, downloads, and temporary caches.",
                                     if count == 1 { "tab" } else { "tabs" }
                                 )),
                         )
@@ -3166,11 +4081,13 @@ impl OmaraBrowserView {
                                         .px(px(12.0))
                                         .py(px(6.0))
                                         .rounded(px(8.0))
-                                        .bg(pal.input_bg)
+                                        .hover(|s| s.bg(pal.surface_hover))
                                         .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
                                         .text_color(pal.text_secondary)
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
                                             this.active_popover = None;
                                             this.sync_native_webview_visibility(cx);
                                             cx.notify();
@@ -3184,14 +4101,19 @@ impl OmaraBrowserView {
                                         .py(px(6.0))
                                         .rounded(px(8.0))
                                         .bg(pal.burn_red)
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(5.0))
                                         .text_xs()
                                         .font_weight(FontWeight::BOLD)
-                                        .text_color(gpui_kit::rgb(0xffffff))
+                                        .text_color(rgb(0xffffff))
                                         .cursor_pointer()
                                         .on_click(cx.listener(|this, _, window, cx| {
+                                            cx.stop_propagation();
                                             this.start_burn_session(window, cx);
                                         }))
-                                        .child("🔥 Burn Now"),
+                                        .child(lucide("icons/flame.svg", 13.0, rgb(0xffffff).into()))
+                                        .child("Burn"),
                                 ),
                         ),
                 );
@@ -3201,11 +4123,37 @@ impl OmaraBrowserView {
 
         layer
     }
+
+    fn menu_row(
+        &self,
+        id: &'static str,
+        icon_path: &'static str,
+        label: &'static str,
+        pal: OmaraPalette,
+        on_click: impl Fn(&gpui_kit::ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> impl IntoElement {
+        div()
+            .id(id)
+            .px(px(10.0))
+            .py(px(7.0))
+            .rounded(px(8.0))
+            .hover(|s| s.bg(pal.surface_hover))
+            .flex()
+            .items_center()
+            .gap(px(9.0))
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(pal.text_primary)
+            .cursor_pointer()
+            .on_click(on_click)
+            .child(lucide(icon_path, 14.0, pal.text_secondary))
+            .child(label)
+    }
 }
 
 impl Render for OmaraBrowserView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let pal = OmaraPalette::for_mode(self.persisted.theme);
+        let pal = OmaraPalette::resolve(self.persisted.theme, self.persisted.color_theme);
         self.sync_native_webview_visibility(cx);
 
         let active_tab = self.active_tab().cloned();
@@ -3230,13 +4178,25 @@ impl Render for OmaraBrowserView {
             }))
             .on_action(cx.listener(|this, _: &ReloadPage, _, cx| this.reload_active(cx)))
             .on_action(cx.listener(|this, _: &OpenDownloads, window, cx| {
-                this.open_internal_tab(TabKind::Downloads, "Downloads", "omara://downloads", window, cx);
+                this.open_internal_tab(
+                    TabKind::Downloads,
+                    "Downloads",
+                    "omara://downloads",
+                    window,
+                    cx,
+                );
             }))
             .on_action(cx.listener(|this, _: &OpenHistory, window, cx| {
                 this.open_internal_tab(TabKind::History, "History", "omara://history", window, cx);
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| {
-                this.open_internal_tab(TabKind::Settings, "Settings", "omara://settings", window, cx);
+                this.open_internal_tab(
+                    TabKind::Settings,
+                    "Settings",
+                    "omara://settings",
+                    window,
+                    cx,
+                );
             }))
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.adjust_zoom(10, false, cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.adjust_zoom(-10, false, cx)))
@@ -3248,14 +4208,18 @@ impl Render for OmaraBrowserView {
                 cx.notify();
             }))
             .size_full()
-            .bg(pal.window_bg)
+            .bg(pal.toolbar)
             .flex()
             .flex_col()
-            // Top Tab Strip
+            // 1. Warm Sand Tab Strip
             .child(self.render_tab_bar(pal, cx))
-            // Main Navigation Toolbar
+            // 2. Clean Main Navigation Toolbar
             .child(self.render_toolbar(pal, cx))
-            // Main Content + Optional Docked AI Side Panel + Floating Overlays
+            // 3. Favorites / Bookmarks Bar
+            .when(self.persisted.show_bookmarks_bar, |el| {
+                el.child(self.render_bookmarks_bar(pal, cx))
+            })
+            // 4. Main Viewport + Optional Docked AI / Customize Side Panel + Overlays
             .child(
                 div()
                     .relative()
@@ -3263,7 +4227,6 @@ impl Render for OmaraBrowserView {
                     .w_full()
                     .min_h_0()
                     .flex()
-                    // Primary Viewport
                     .child(
                         div()
                             .relative()
@@ -3280,6 +4243,7 @@ impl Render for OmaraBrowserView {
                                         });
                                         vec![div()
                                             .size_full()
+                                            .bg(pal.ntp_bg)
                                             .flex()
                                             .items_center()
                                             .justify_center()
@@ -3317,7 +4281,6 @@ impl Render for OmaraBrowserView {
                                     vec![self.render_new_tab_page(pal, cx).into_any_element()]
                                 }
                             })
-                            // Bottom-left hover link preview pill
                             .when(!self.hover_url.is_empty() && !show_overlay, |el| {
                                 el.child(
                                     div()
@@ -3328,7 +4291,7 @@ impl Render for OmaraBrowserView {
                                         .px(px(10.0))
                                         .py(px(4.0))
                                         .rounded(px(7.0))
-                                        .bg(pal.surface_bg)
+                                        .bg(pal.ntp_surface)
                                         .border_1()
                                         .border_color(pal.border_strong)
                                         .text_xs()
@@ -3337,17 +4300,16 @@ impl Render for OmaraBrowserView {
                                 )
                             }),
                     )
-                    // Docked AI Side Panel
-                    .when(self.ai_panel_open, |el| {
+                    .when(self.ai_panel_open && !self.customize_panel_open, |el| {
                         el.child(self.render_ai_side_panel(pal, cx))
                     })
-                    // Popovers & Live Suggestions
+                    .when(self.customize_panel_open, |el| {
+                        el.child(self.render_customize_panel(pal, cx))
+                    })
                     .when(show_overlay, |el| el.child(self.render_popovers(pal, cx)))
-                    // Signature 120 FPS GPU Burn Flame Overlay
                     .when_some(burn_progress, |el, prog| {
                         el.child(render_burn_overlay(prog))
                     })
-                    // Bottom-center Toast Banner
                     .when_some(self.toast_message.as_ref(), |el, (msg, _)| {
                         el.child(
                             div()
@@ -3362,7 +4324,7 @@ impl Render for OmaraBrowserView {
                                         .px(px(16.0))
                                         .py(px(8.0))
                                         .rounded_full()
-                                        .bg(pal.surface_bg)
+                                        .bg(pal.ntp_surface)
                                         .border_1()
                                         .border_color(pal.border_strong)
                                         .text_xs()

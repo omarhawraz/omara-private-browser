@@ -37,7 +37,7 @@ fn main() {
     #[cfg(not(target_os = "linux"))]
     let app = gpui_kit::application();
 
-    app.with_assets(gpui_kit::assets::Assets).run(|cx| {
+    app.with_assets(gpui_kit::assets::AllAssets).run(|cx| {
         gpui_kit::init(cx);
         bind_keys(cx);
 

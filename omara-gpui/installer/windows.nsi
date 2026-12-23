@@ -36,7 +36,7 @@ Section "Install"
 
   WriteRegStr HKCU "Software\Omara Private Browser" "InstallDir" "$INSTDIR"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OmaraPrivateBrowser" "DisplayName" "Omara Private Browser"
-  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OmaraPrivateBrowser" "DisplayVersion" "2.0.1"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OmaraPrivateBrowser" "DisplayVersion" "2.1.0"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OmaraPrivateBrowser" "Publisher" "Omar Hawraz"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OmaraPrivateBrowser" "DisplayIcon" "$INSTDIR\icon.ico"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\OmaraPrivateBrowser" "UninstallString" "$INSTDIR\Uninstall.exe"

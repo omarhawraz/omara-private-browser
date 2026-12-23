@@ -11,7 +11,67 @@ pub enum ThemeMode {
 
 impl Default for ThemeMode {
     fn default() -> Self {
-        Self::WarmDark
+        Self::WarmLight
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColorThemeId {
+    WarmSand,
+    NeutralClassic,
+    WarmCoral,
+    PrivacyBlue,
+    ForestGreen,
+    PureCharcoal,
+}
+
+impl Default for ColorThemeId {
+    fn default() -> Self {
+        Self::WarmSand
+    }
+}
+
+impl ColorThemeId {
+    pub const ALL: [ColorThemeId; 6] = [
+        ColorThemeId::WarmSand,
+        ColorThemeId::NeutralClassic,
+        ColorThemeId::WarmCoral,
+        ColorThemeId::PrivacyBlue,
+        ColorThemeId::ForestGreen,
+        ColorThemeId::PureCharcoal,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ColorThemeId::WarmSand => "Warm Sand",
+            ColorThemeId::NeutralClassic => "Neutral Classic",
+            ColorThemeId::WarmCoral => "Warm Coral",
+            ColorThemeId::PrivacyBlue => "Privacy Blue",
+            ColorThemeId::ForestGreen => "Forest Green",
+            ColorThemeId::PureCharcoal => "Pure Charcoal",
+        }
+    }
+
+    pub fn swatch_frame_hex(self) -> u32 {
+        match self {
+            ColorThemeId::WarmSand => 0xf2e5d3,
+            ColorThemeId::NeutralClassic => 0xe9e9e9,
+            ColorThemeId::WarmCoral => 0xf5dfd8,
+            ColorThemeId::PrivacyBlue => 0xdce5fc,
+            ColorThemeId::ForestGreen => 0xd8ece4,
+            ColorThemeId::PureCharcoal => 0xdedede,
+        }
+    }
+
+    pub fn swatch_accent_hex(self) -> u32 {
+        match self {
+            ColorThemeId::WarmSand => 0xb87424,
+            ColorThemeId::NeutralClassic => 0xb87424,
+            ColorThemeId::WarmCoral => 0xde5833,
+            ColorThemeId::PrivacyBlue => 0x3969ef,
+            ColorThemeId::ForestGreen => 0x1f7a5a,
+            ColorThemeId::PureCharcoal => 0x3a3a3a,
+        }
     }
 }
 
@@ -177,7 +237,7 @@ impl BrowserTab {
     pub fn new_tab(id: u64) -> Self {
         Self {
             id,
-            title: "New Tab".into(),
+            title: "Home".into(),
             url: "omara://newtab".into(),
             kind: TabKind::NewTab,
             is_loading: false,
@@ -319,6 +379,10 @@ pub struct QuickShortcut {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PersistedState {
     pub theme: ThemeMode,
+    #[serde(default)]
+    pub color_theme: ColorThemeId,
+    #[serde(default = "default_true")]
+    pub show_bookmarks_bar: bool,
     pub search_engine: SearchEngine,
     pub ai_provider: AiProvider,
     pub sleep_minutes: u64,
@@ -330,10 +394,16 @@ pub struct PersistedState {
     pub shortcuts: Vec<QuickShortcut>,
 }
 
+fn default_true() -> bool {
+    true
+}
+
 impl Default for PersistedState {
     fn default() -> Self {
         Self {
-            theme: ThemeMode::WarmDark,
+            theme: ThemeMode::WarmLight,
+            color_theme: ColorThemeId::WarmSand,
+            show_bookmarks_bar: true,
             search_engine: SearchEngine::Omara,
             ai_provider: AiProvider::DuckAi,
             sleep_minutes: 5,
@@ -354,6 +424,12 @@ impl Default for PersistedState {
                 },
                 Bookmark {
                     id: 3,
+                    title: "Gmail".into(),
+                    url: "https://mail.google.com".into(),
+                    created_at: Utc::now().timestamp(),
+                },
+                Bookmark {
+                    id: 4,
                     title: "GitHub".into(),
                     url: "https://github.com".into(),
                     created_at: Utc::now().timestamp(),
