@@ -30,6 +30,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: omara-gpui -> target
+          cache-on-failure: true
 
       - name: Build Omara 2.0 (Rust + GPUI)
         run: cargo build --release --manifest-path omara-gpui/Cargo.toml
@@ -38,7 +39,18 @@ jobs:
         shell: bash
         run: |
           mkdir -p release
-          makensis omara-gpui/installer/windows.nsi
+          MAKENSIS="$(command -v makensis || true)"
+          if [ -z "$MAKENSIS" ] && [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
+            MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
+          fi
+          if [ -z "$MAKENSIS" ] && [ -x "/c/Program Files/NSIS/makensis.exe" ]; then
+            MAKENSIS="/c/Program Files/NSIS/makensis.exe"
+          fi
+          if [ -z "$MAKENSIS" ]; then
+            choco install nsis -y --no-progress
+            MAKENSIS="/c/Program Files (x86)/NSIS/makensis.exe"
+          fi
+          "$MAKENSIS" omara-gpui/installer/windows.nsi
           cp omara-gpui/installer/Omara-Private-Browser-Setup.exe release/Omara-Private-Browser-Setup.exe
           cp omara-gpui/target/release/omara-browser.exe release/Omara-Private-Browser-Portable.exe
 
@@ -133,7 +145,7 @@ jobs:
 
   build-macos:
     name: Build & Publish macOS Installer (Rust + GPUI)
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 35
     steps:
       - name: Checkout repository
