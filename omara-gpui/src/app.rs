@@ -14,7 +14,7 @@ use crate::theme::OmaraPalette;
 use crate::vpn::{
     fetch_live_ip, test_proxy_reachable, IpCheckResult, ProxyProtocol, VpnConfig,
 };
-use crate::webview_host::{create_tab_webview, SwipeDirection, WebViewEvent};
+use crate::webview_host::{create_tab_webview, create_web_context, SwipeDirection, WebViewEvent};
 use chrono::Utc;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::TitleBar;
@@ -152,6 +152,8 @@ pub struct OmaraBrowserView {
 
     // Native OS WebViews keyed by tab_id (destroyed on close, Burn, or Tab Sleep)
     webviews: HashMap<u64, Entity<WebView>>,
+    // Persistent per-proxy-profile WebContext pool (outlives all child WebViews per wry docs)
+    web_contexts: HashMap<String, wry::WebContext>,
     // Right-hand side panels
     ai_panel_open: bool,
     customize_panel_open: bool,
@@ -258,13 +260,22 @@ impl OmaraBrowserView {
                 }
                 InputEvent::PressEnter { .. } => {
                     let val = input.read(cx).value().to_string();
-                    this.suggestions_open = false;
+                    this.dismiss_suggestions();
                     this.active_popover = None;
                     this.navigate_active_tab(&val, window, cx);
                 }
                 InputEvent::Focus => {
                     let val = input.read(cx).value().to_string();
-                    if val.trim().len() >= 2 && !val.starts_with("omara://") {
+                    let is_webpage = this
+                        .active_tab()
+                        .map(|t| t.kind == TabKind::WebPage)
+                        .unwrap_or(false);
+                    if !is_webpage
+                        && val.trim().len() >= 2
+                        && !val.starts_with("omara://")
+                        && !val.starts_with("http://")
+                        && !val.starts_with("https://")
+                    {
                         this.suggestions_open = !this.suggestions.is_empty();
                     }
                     cx.notify();
@@ -286,7 +297,7 @@ impl OmaraBrowserView {
                 }
                 InputEvent::PressEnter { .. } => {
                     let val = input.read(cx).value().to_string();
-                    this.suggestions_open = false;
+                    this.dismiss_suggestions();
                     this.navigate_active_tab(&val, window, cx);
                 }
                 _ => {}
@@ -355,6 +366,7 @@ impl OmaraBrowserView {
             active_tab_id: 1,
             next_id: 100,
             webviews: HashMap::new(),
+            web_contexts: HashMap::new(),
             ai_panel_open: false,
             customize_panel_open: false,
             ai_webview: None,
@@ -428,6 +440,12 @@ impl OmaraBrowserView {
             .update(cx, |input, cx| input.set_value(display, window, cx));
     }
 
+    fn dismiss_suggestions(&mut self) {
+        self.suggestion_gen += 1;
+        self.suggestions_open = false;
+        self.suggestions.clear();
+    }
+
     fn request_suggestions(&mut self, query: String) {
         let trimmed = query.trim().to_string();
         if trimmed.len() < 2
@@ -435,8 +453,7 @@ impl OmaraBrowserView {
             || trimmed.starts_with("https://")
             || trimmed.starts_with("omara://")
         {
-            self.suggestions.clear();
-            self.suggestions_open = false;
+            self.dismiss_suggestions();
             return;
         }
         self.suggestion_gen += 1;
@@ -454,7 +471,7 @@ impl OmaraBrowserView {
 
     fn sync_native_webview_visibility(&self, cx: &App) {
         let overlay_blocking = self.active_popover.is_some()
-            || self.suggestions_open
+            || (self.suggestions_open && !self.suggestions.is_empty())
             || self.burn_started_at.is_some();
 
         let active_is_web = self
@@ -464,13 +481,48 @@ impl OmaraBrowserView {
 
         for (tab_id, wv) in &self.webviews {
             let should_show = !overlay_blocking && active_is_web && *tab_id == self.active_tab_id;
-            let _ = wv.read(cx).set_visible(should_show);
+            let wv_ref = wv.read(cx);
+            if wv_ref.visible() != should_show {
+                let _ = wv_ref.set_visible(should_show);
+            }
         }
 
         if let Some(ai_wv) = &self.ai_webview {
             let show_ai = self.ai_panel_open && !self.customize_panel_open && !overlay_blocking;
-            let _ = ai_wv.read(cx).set_visible(show_ai);
+            let ai_ref = ai_wv.read(cx);
+            if ai_ref.visible() != show_ai {
+                let _ = ai_ref.set_visible(show_ai);
+            }
         }
+    }
+
+    fn spawn_webview_with_context(
+        &mut self,
+        tab_id: u64,
+        url: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<Entity<WebView>, String> {
+        let profile_key = self.persisted.vpn.profile_key();
+        let vpn = self.persisted.vpn.clone();
+        let shields = self.persisted.shields.clone();
+        let shield_engine = self.shield_engine.clone();
+        let tx = self.wv_tx.clone();
+        let web_context = self
+            .web_contexts
+            .entry(profile_key)
+            .or_insert_with(|| create_web_context(&vpn));
+        create_tab_webview(
+            tab_id,
+            url,
+            shield_engine,
+            &shields,
+            &vpn,
+            web_context,
+            tx,
+            window,
+            cx,
+        )
     }
 
     fn ensure_tab_webview(
@@ -485,16 +537,7 @@ impl OmaraBrowserView {
             return;
         }
 
-        match create_tab_webview(
-            tab_id,
-            url,
-            self.shield_engine.clone(),
-            &self.persisted.shields,
-            &self.persisted.vpn,
-            self.wv_tx.clone(),
-            window,
-            cx,
-        ) {
+        match self.spawn_webview_with_context(tab_id, url, window, cx) {
             Ok(wv) => {
                 self.webview_error = None;
                 self.webviews.insert(tab_id, wv);
@@ -510,7 +553,7 @@ impl OmaraBrowserView {
         self.tabs.push(BrowserTab::new_tab(id));
         self.active_tab_id = id;
         self.active_popover = None;
-        self.suggestions_open = false;
+        self.dismiss_suggestions();
         self.adding_shortcut = false;
         self.sync_omnibox_to_active(window, cx);
         self.sync_native_webview_visibility(cx);
@@ -536,7 +579,7 @@ impl OmaraBrowserView {
         self.tabs.push(BrowserTab::internal(id, kind, title, url));
         self.active_tab_id = id;
         self.active_popover = None;
-        self.suggestions_open = false;
+        self.dismiss_suggestions();
         self.sync_omnibox_to_active(window, cx);
         self.sync_native_webview_visibility(cx);
         cx.notify();
@@ -548,7 +591,7 @@ impl OmaraBrowserView {
         }
         self.active_tab_id = tab_id;
         self.active_popover = None;
-        self.suggestions_open = false;
+        self.dismiss_suggestions();
 
         let wake_url = if let Some(tab) = self.active_tab_mut() {
             tab.last_active_ts = Utc::now().timestamp();
@@ -591,6 +634,7 @@ impl OmaraBrowserView {
             }
         }
 
+        self.dismiss_suggestions();
         self.sync_omnibox_to_active(window, cx);
         self.sync_native_webview_visibility(cx);
         cx.notify();
@@ -602,7 +646,7 @@ impl OmaraBrowserView {
             return;
         }
         self.active_popover = None;
-        self.suggestions_open = false;
+        self.dismiss_suggestions();
 
         if looks_like_download_url(trimmed) {
             self.start_manual_download(trimmed, window, cx);
@@ -648,7 +692,22 @@ impl OmaraBrowserView {
             OmniboxResolution::OmaraSearch(query) => {
                 self.start_omara_search(query, window, cx);
             }
-            OmniboxResolution::WebUrl(url) => {
+            OmniboxResolution::WebUrl(mut url) => {
+                // Apply upfront UTM/HTTPS cleaning cleanly before loading in WebView2
+                // so native redirect chains inside the page are never canceled mid-flight.
+                if let omara_shield_core::Action::Redirect {
+                    redirect_url,
+                    category,
+                    ..
+                } = self.shield_engine.evaluate_navigation(&url, &url)
+                {
+                    if category == Some("utm-param") {
+                        self.persisted.stats.utm_stripped += 1;
+                    } else if url.starts_with("http://") && redirect_url.starts_with("https://") {
+                        self.persisted.stats.https_upgrades += 1;
+                    }
+                    url = redirect_url;
+                }
                 let tab_id = self.active_tab_id;
                 let host = url::Url::parse(&url)
                     .ok()
@@ -882,16 +941,7 @@ impl OmaraBrowserView {
         self.active_popover = None;
         if self.ai_panel_open && self.ai_webview.is_none() {
             let url = self.persisted.ai_provider.url();
-            if let Ok(wv) = create_tab_webview(
-                u64::MAX,
-                url,
-                self.shield_engine.clone(),
-                &self.persisted.shields,
-                &self.persisted.vpn,
-                self.wv_tx.clone(),
-                window,
-                cx,
-            ) {
+            if let Ok(wv) = self.spawn_webview_with_context(u64::MAX, url, window, cx) {
                 self.ai_webview = Some(wv);
             }
         }
@@ -920,16 +970,9 @@ impl OmaraBrowserView {
         if let Some(wv) = &self.ai_webview {
             let _ = wv.read(cx).raw().load_url(provider.url());
         } else if self.ai_panel_open {
-            if let Ok(wv) = create_tab_webview(
-                u64::MAX,
-                provider.url(),
-                self.shield_engine.clone(),
-                &self.persisted.shields,
-                &self.persisted.vpn,
-                self.wv_tx.clone(),
-                window,
-                cx,
-            ) {
+            if let Ok(wv) =
+                self.spawn_webview_with_context(u64::MAX, provider.url(), window, cx)
+            {
                 self.ai_webview = Some(wv);
             }
         }
@@ -939,7 +982,7 @@ impl OmaraBrowserView {
 
     fn start_burn_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.active_popover = None;
-        self.suggestions_open = false;
+        self.dismiss_suggestions();
         self.customize_panel_open = false;
         self.burn_started_at = Some(Instant::now());
 
@@ -1123,16 +1166,7 @@ impl OmaraBrowserView {
         }
         if self.ai_panel_open {
             let ai_url = self.persisted.ai_provider.url();
-            if let Ok(wv) = create_tab_webview(
-                u64::MAX,
-                ai_url,
-                self.shield_engine.clone(),
-                &self.persisted.shields,
-                &self.persisted.vpn,
-                self.wv_tx.clone(),
-                window,
-                cx,
-            ) {
+            if let Ok(wv) = self.spawn_webview_with_context(u64::MAX, ai_url, window, cx) {
                 self.ai_webview = Some(wv);
             }
         }
@@ -1204,23 +1238,6 @@ impl OmaraBrowserView {
                         self.persisted.stats.trackers_blocked += 1;
                     }
                     self.persist();
-                }
-                WebViewEvent::ShieldRedirect {
-                    tab_id,
-                    url,
-                    utm_stripped,
-                    https_upgraded,
-                } => {
-                    if utm_stripped {
-                        self.persisted.stats.utm_stripped += 1;
-                    }
-                    if https_upgraded {
-                        self.persisted.stats.https_upgrades += 1;
-                    }
-                    self.persist();
-                    if let Some(wv) = self.webviews.get(&tab_id) {
-                        let _ = wv.read(cx).raw().load_url(&url);
-                    }
                 }
                 WebViewEvent::DownloadStarted {
                     url,
@@ -3503,7 +3520,7 @@ impl OmaraBrowserView {
                                 div()
                                     .text_xs()
                                     .text_color(pal.text_muted)
-                                    .child("Omara Private Browser v2.2.0 · 100% Rust + GPUI Native Engine"),
+                                    .child("Omara Private Browser v2.2.1 · 100% Rust + GPUI Native Engine"),
                             ),
                     )
                     .child(
@@ -5052,7 +5069,7 @@ impl Render for OmaraBrowserView {
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.adjust_zoom(0, true, cx)))
             .on_action(cx.listener(|this, _: &DismissOverlay, _, cx| {
                 this.active_popover = None;
-                this.suggestions_open = false;
+                this.dismiss_suggestions();
                 this.sync_native_webview_visibility(cx);
                 cx.notify();
             }))
@@ -5087,6 +5104,12 @@ impl Render for OmaraBrowserView {
                                     if let Some(wv) = active_wv {
                                         vec![wv.into_any_element()]
                                     } else {
+                                        let retry_url = active_tab
+                                            .as_ref()
+                                            .map(|t| t.url.clone())
+                                            .unwrap_or_default();
+                                        let fallback_url = retry_url.clone();
+                                        let has_err = self.webview_error.is_some();
                                         let err = self.webview_error.clone().unwrap_or_else(|| {
                                             "Initializing native OS WebView...".into()
                                         });
@@ -5094,11 +5117,96 @@ impl Render for OmaraBrowserView {
                                             .size_full()
                                             .bg(pal.ntp_bg)
                                             .flex()
+                                            .flex_col()
                                             .items_center()
                                             .justify_center()
-                                            .text_sm()
-                                            .text_color(pal.text_secondary)
-                                            .child(err)
+                                            .gap(px(12.0))
+                                            .px(px(28.0))
+                                            .child(
+                                                div()
+                                                    .max_w(px(520.0))
+                                                    .p(px(20.0))
+                                                    .rounded(px(14.0))
+                                                    .bg(pal.ntp_surface)
+                                                    .border_1()
+                                                    .border_color(pal.border_strong)
+                                                    .flex()
+                                                    .flex_col()
+                                                    .gap(px(10.0))
+                                                    .child(
+                                                        div()
+                                                            .text_sm()
+                                                            .font_weight(FontWeight::BOLD)
+                                                            .text_color(pal.text_primary)
+                                                            .child(if has_err {
+                                                                "Could not open page in native WebView"
+                                                            } else {
+                                                                "Loading page..."
+                                                            }),
+                                                    )
+                                                    .child(
+                                                        div()
+                                                            .text_xs()
+                                                            .text_color(pal.text_secondary)
+                                                            .child(err),
+                                                    )
+                                                    .when(has_err, |el| {
+                                                        el.child(
+                                                            div()
+                                                                .flex()
+                                                                .items_center()
+                                                                .gap(px(8.0))
+                                                                .pt(px(4.0))
+                                                                .child(
+                                                                    div()
+                                                                        .id("webview-retry-btn")
+                                                                        .px(px(12.0))
+                                                                        .py(px(7.0))
+                                                                        .rounded(px(8.0))
+                                                                        .bg(pal.accent)
+                                                                        .hover(|s| s.bg(pal.accent_hover))
+                                                                        .text_xs()
+                                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                                        .text_color(rgb(0xffffff))
+                                                                        .cursor_pointer()
+                                                                        .on_click(cx.listener(
+                                                                            move |this, _, window, cx| {
+                                                                                let tid = this.active_tab_id;
+                                                                                this.webviews.remove(&tid);
+                                                                                this.ensure_tab_webview(
+                                                                                    tid,
+                                                                                    &retry_url,
+                                                                                    window,
+                                                                                    cx,
+                                                                                );
+                                                                                this.sync_native_webview_visibility(cx);
+                                                                                cx.notify();
+                                                                            },
+                                                                        ))
+                                                                        .child("Retry"),
+                                                                )
+                                                                .child(
+                                                                    div()
+                                                                        .id("webview-open-external-btn")
+                                                                        .px(px(12.0))
+                                                                        .py(px(7.0))
+                                                                        .rounded(px(8.0))
+                                                                        .bg(pal.omnibox)
+                                                                        .border_1()
+                                                                        .border_color(pal.border)
+                                                                        .hover(|s| s.bg(pal.surface_hover))
+                                                                        .text_xs()
+                                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                                        .text_color(pal.text_primary)
+                                                                        .cursor_pointer()
+                                                                        .on_click(move |_, _, _| {
+                                                                            open_file_native(&fallback_url);
+                                                                        })
+                                                                        .child("Open in System Browser"),
+                                                                ),
+                                                        )
+                                                    }),
+                                            )
                                             .into_any_element()]
                                     }
                                 }

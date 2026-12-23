@@ -1,6 +1,6 @@
 [package]
 name = "omara-browser"
-version = "2.2.0"
+version = "2.2.1"
 edition = "2021"
 description = "Omara Private Browser 2.2 — 120 FPS Rust + GPUI privacy browser with native OS WebView, Rust EasyList shield, and real SOCKS5/HTTP VPN tunneling."
 license = "MIT"

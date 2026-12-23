@@ -31,12 +31,6 @@ pub enum WebViewEvent {
     ShieldBlocked {
         category: String,
     },
-    ShieldRedirect {
-        tab_id: u64,
-        url: String,
-        utm_stripped: bool,
-        https_upgraded: bool,
-    },
     DownloadStarted {
         url: String,
         filename: String,
@@ -68,25 +62,50 @@ enum PageIpcMessage {
     ShieldHit { kind: String },
 }
 
-fn default_user_agent() -> &'static str {
-    #[cfg(target_os = "macos")]
+#[cfg(target_os = "linux")]
+fn linux_user_agent() -> &'static str {
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36"
+}
+
+/// Create a writable OS WebView data context inside Omara's app data directory so Windows
+/// WebView2 never attempts to write next to the executable and never hits `ERROR_INVALID_STATE`
+/// when switching proxy profiles.
+pub fn create_web_context(vpn: &VpnConfig) -> wry::WebContext {
+    let dir = crate::state::data_dir()
+        .join("webview-data")
+        .join(vpn.profile_key());
+    let _ = std::fs::create_dir_all(&dir);
+    wry::WebContext::new(Some(dir))
+}
+
+fn log_webview_error(url: &str, err: &str) {
+    let dir = crate::state::data_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    let log_path = dir.join("crash.log");
+    let entry = format!(
+        "[{}] WebView build failed for {url}: {err}\n",
+        chrono::Utc::now().to_rfc3339()
+    );
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&log_path)
     {
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36"
+        use std::io::Write as _;
+        let _ = file.write_all(entry.as_bytes());
     }
 }
 
 /// Spawn a native OS child WebView (Edge WebView2 on Windows, WKWebView on macOS,
 /// WebKitGTK on Linux) wired directly to Omara's Rust Shield Core, VPN proxy, IPC bridge, and downloads.
+#[allow(clippy::too_many_arguments)]
 pub fn create_tab_webview(
     tab_id: u64,
     initial_url: &str,
     shield_engine: NativeShieldEngine,
     shield_prefs: &ShieldPreferences,
     vpn: &VpnConfig,
+    web_context: &mut wry::WebContext,
     event_tx: Sender<WebViewEvent>,
     window: &mut Window,
     cx: &mut App,
@@ -103,40 +122,27 @@ pub fn create_tab_webview(
     let dl_start_tx = event_tx.clone();
     let dl_done_tx = event_tx.clone();
 
-    let mut builder = WebViewBuilder::new()
+    let mut builder = WebViewBuilder::new_with_web_context(web_context)
         .with_url(initial_url)
-        .with_user_agent(default_user_agent())
         .with_autoplay(true)
         .with_clipboard(true)
+        .with_back_forward_navigation_gestures(true)
         .with_initialization_script(init_script)
         .with_navigation_handler(move |target_url: String| {
             if !target_url.starts_with("http://") && !target_url.starts_with("https://") {
                 return true;
             }
+            // Only cancel explicit blocks (Family Safe / custom user-blocked domains).
+            // Never cancel top-level redirects (like YouTube ?si=, Google auth, or http->https hops)
+            // because WebView2 canceling NavigationStarting mid-redirect breaks page loading.
             match nav_shield.evaluate_navigation(&target_url, &initial_page) {
-                Action::Allow => true,
                 Action::Cancel { category, .. } => {
                     let _ = nav_tx.send(WebViewEvent::ShieldBlocked {
                         category: category.to_string(),
                     });
                     false
                 }
-                Action::Redirect {
-                    redirect_url,
-                    category,
-                    ..
-                } => {
-                    let utm_stripped = category == Some("utm");
-                    let https_upgraded =
-                        target_url.starts_with("http://") && redirect_url.starts_with("https://");
-                    let _ = nav_tx.send(WebViewEvent::ShieldRedirect {
-                        tab_id,
-                        url: redirect_url,
-                        utm_stripped,
-                        https_upgraded,
-                    });
-                    false
-                }
+                Action::Allow | Action::Redirect { .. } => true,
             }
         })
         .with_ipc_handler(move |req| {
@@ -194,11 +200,21 @@ pub fn create_tab_webview(
             });
         });
 
+    // Keep authentic native Chromium (WebView2) and Safari (WKWebView) User-Agent + Client Hints
+    // on Windows and macOS so YouTube, Google, and Cloudflare never reject mismatched headers.
+    #[cfg(target_os = "linux")]
+    {
+        builder = builder.with_user_agent(linux_user_agent());
+    }
+
     if let Some(proxy_cfg) = vpn.to_wry_proxy() {
         builder = builder.with_proxy_config(proxy_cfg);
     }
 
-    let webview = WebView::build(builder, window, cx)
-        .map_err(|err| format!("Failed to initialize native OS WebView: {err}"))?;
+    let webview = WebView::build(builder, window, cx).map_err(|err| {
+        let msg = format!("Failed to initialize native OS WebView: {err}");
+        log_webview_error(initial_url, &msg);
+        msg
+    })?;
     Ok(cx.new(|_| webview))
 }

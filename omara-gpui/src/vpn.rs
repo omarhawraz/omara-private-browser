@@ -104,6 +104,25 @@ impl VpnConfig {
         let url = self.proxy_url_string()?;
         reqwest::Proxy::all(&url).ok()
     }
+
+    /// Stable filesystem-safe profile folder key so Windows WebView2 never collides
+    /// when switching `--proxy-server` environment options (`ERROR_INVALID_STATE`).
+    pub fn profile_key(&self) -> String {
+        if !self.enabled || !self.is_valid_endpoint() {
+            return "default".to_string();
+        }
+        let proto = match self.protocol {
+            ProxyProtocol::Socks5 => "socks5",
+            ProxyProtocol::Http => "http",
+        };
+        let host: String = self
+            .normalized_host()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .collect();
+        let port = self.normalized_port();
+        format!("proxy-{proto}-{host}-{port}")
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -277,5 +296,16 @@ mod tests {
         };
         assert!(!cfg.is_valid_endpoint());
         assert!(cfg.to_wry_proxy().is_none());
+    }
+
+    #[test]
+    fn vpn_profile_key_isolates_proxy_directories() {
+        let mut cfg = VpnConfig::default();
+        assert_eq!(cfg.profile_key(), "default");
+        cfg.enabled = true;
+        cfg.protocol = ProxyProtocol::Socks5;
+        cfg.host = "127.0.0.1".into();
+        cfg.port = "40000".into();
+        assert_eq!(cfg.profile_key(), "proxy-socks5-127_0_0_1-40000");
     }
 }
