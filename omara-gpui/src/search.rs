@@ -1,5 +1,5 @@
 use crate::state::{SearchEngine, SearchResultItem};
-use std::time::Duration;
+use crate::vpn::{build_http_client, VpnConfig};
 
 #[derive(Debug, Clone)]
 pub enum OmniboxResolution {
@@ -51,23 +51,15 @@ pub fn resolve_omnibox_input(raw: &str, engine: SearchEngine) -> OmniboxResoluti
     }
 }
 
-fn http_client(timeout_ms: u64) -> reqwest::blocking::Client {
-    reqwest::blocking::Client::builder()
-        .timeout(Duration::from_millis(timeout_ms))
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
-        .build()
-        .unwrap_or_else(|_| reqwest::blocking::Client::new())
-}
-
 /// Zero-cookie live typing suggestions via DuckDuckGo AC with Wikipedia fallback.
-pub fn fetch_suggestions(query: &str) -> Vec<String> {
+pub fn fetch_suggestions(query: &str, vpn: &VpnConfig) -> Vec<String> {
     let q = query.trim();
     if q.len() < 2 {
         return Vec::new();
     }
 
     let encoded = url::form_urlencoded::byte_serialize(q.as_bytes()).collect::<String>();
-    let client = http_client(1800);
+    let client = build_http_client(1800, vpn);
 
     // 1. DuckDuckGo autocomplete (JSON array of {phrase})
     let ddg_url = format!("https://duckduckgo.com/ac/?q={encoded}&type=list");
@@ -107,7 +99,7 @@ pub fn fetch_suggestions(query: &str) -> Vec<String> {
 
 /// Zero-cookie Omara Private Search combining Official Site shortcuts, DuckDuckGo Lite,
 /// and Wikipedia OpenSearch so results are always fast and reliable.
-pub fn run_omara_search(query: &str) -> Result<Vec<SearchResultItem>, String> {
+pub fn run_omara_search(query: &str, vpn: &VpnConfig) -> Result<Vec<SearchResultItem>, String> {
     let q = query.trim();
     if q.is_empty() {
         return Ok(Vec::new());
@@ -140,7 +132,7 @@ pub fn run_omara_search(query: &str) -> Result<Vec<SearchResultItem>, String> {
     }
 
     let encoded = url::form_urlencoded::byte_serialize(q.as_bytes()).collect::<String>();
-    let client = http_client(5000);
+    let client = build_http_client(5000, vpn);
 
     // 1. DuckDuckGo Lite HTML (fast, lightweight, zero cookies)
     let ddg_lite = format!("https://lite.duckduckgo.com/lite/?q={encoded}");

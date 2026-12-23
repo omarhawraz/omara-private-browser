@@ -1,6 +1,7 @@
 use crate::downloads::{downloads_dir, unique_download_path};
 use crate::shield::{build_webview_init_script, NativeShieldEngine};
 use crate::state::ShieldPreferences;
+use crate::vpn::VpnConfig;
 use gpui_kit::{App, AppContext as _, Entity, Window};
 use gpui_webview::WebView;
 use omara_shield_core::Action;
@@ -79,17 +80,19 @@ fn default_user_agent() -> &'static str {
 }
 
 /// Spawn a native OS child WebView (Edge WebView2 on Windows, WKWebView on macOS,
-/// WebKitGTK on Linux) wired directly to Omara's Rust Shield Core, IPC bridge, and downloads.
+/// WebKitGTK on Linux) wired directly to Omara's Rust Shield Core, VPN proxy, IPC bridge, and downloads.
 pub fn create_tab_webview(
     tab_id: u64,
     initial_url: &str,
     shield_engine: NativeShieldEngine,
     shield_prefs: &ShieldPreferences,
+    vpn: &VpnConfig,
     event_tx: Sender<WebViewEvent>,
     window: &mut Window,
     cx: &mut App,
 ) -> Result<Entity<WebView>, String> {
-    let init_script = build_webview_init_script(shield_prefs);
+    let block_webrtc = vpn.enabled && vpn.block_webrtc_leaks;
+    let init_script = build_webview_init_script(shield_prefs, block_webrtc);
 
     let nav_shield = shield_engine.clone();
     let nav_tx = event_tx.clone();
@@ -100,7 +103,7 @@ pub fn create_tab_webview(
     let dl_start_tx = event_tx.clone();
     let dl_done_tx = event_tx.clone();
 
-    let builder = WebViewBuilder::new()
+    let mut builder = WebViewBuilder::new()
         .with_url(initial_url)
         .with_user_agent(default_user_agent())
         .with_autoplay(true)
@@ -190,6 +193,10 @@ pub fn create_tab_webview(
                 success,
             });
         });
+
+    if let Some(proxy_cfg) = vpn.to_wry_proxy() {
+        builder = builder.with_proxy_config(proxy_cfg);
+    }
 
     let webview = WebView::build(builder, window, cx)
         .map_err(|err| format!("Failed to initialize native OS WebView: {err}"))?;

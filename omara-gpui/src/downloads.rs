@@ -4,7 +4,6 @@ use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 pub fn downloads_dir() -> PathBuf {
     dirs::download_dir().unwrap_or_else(|| {
@@ -94,6 +93,7 @@ pub fn refresh_download_existence(items: &mut [DownloadItem]) {
 pub fn spawn_background_download(
     id: u64,
     url: String,
+    vpn: crate::vpn::VpnConfig,
     shared_downloads: Arc<Mutex<Vec<DownloadItem>>>,
 ) -> DownloadItem {
     let dir = downloads_dir();
@@ -119,10 +119,7 @@ pub fn spawn_background_download(
     }
 
     std::thread::spawn(move || {
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(300))
-            .build()
-            .unwrap_or_else(|_| reqwest::blocking::Client::new());
+        let client = crate::vpn::build_http_client(300_000, &vpn);
 
         let result = (|| -> Result<u64, String> {
             let mut resp = client

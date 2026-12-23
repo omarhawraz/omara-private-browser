@@ -383,6 +383,8 @@ pub struct PersistedState {
     pub color_theme: ColorThemeId,
     #[serde(default = "default_true")]
     pub show_bookmarks_bar: bool,
+    #[serde(default)]
+    pub vpn: crate::vpn::VpnConfig,
     pub search_engine: SearchEngine,
     pub ai_provider: AiProvider,
     pub sleep_minutes: u64,
@@ -404,6 +406,7 @@ impl Default for PersistedState {
             theme: ThemeMode::WarmLight,
             color_theme: ColorThemeId::WarmSand,
             show_bookmarks_bar: true,
+            vpn: crate::vpn::VpnConfig::default(),
             search_engine: SearchEngine::Omara,
             ai_provider: AiProvider::DuckAi,
             sleep_minutes: 5,

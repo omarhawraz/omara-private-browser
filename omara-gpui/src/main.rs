@@ -7,6 +7,7 @@ mod search;
 mod shield;
 mod state;
 mod theme;
+mod vpn;
 mod webview_host;
 
 use app::{bind_keys, OmaraBrowserView};

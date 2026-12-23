@@ -11,6 +11,9 @@ use crate::state::{
     SearchEngine, SearchResultItem, TabKind, ThemeMode,
 };
 use crate::theme::OmaraPalette;
+use crate::vpn::{
+    fetch_live_ip, test_proxy_reachable, IpCheckResult, ProxyProtocol, VpnConfig,
+};
 use crate::webview_host::{create_tab_webview, SwipeDirection, WebViewEvent};
 use chrono::Utc;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -111,6 +114,7 @@ fn lucide(path: &'static str, size_px: f32, color: Hsla) -> impl IntoElement {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActivePopover {
     Shields,
+    Vpn,
     Downloads,
     BurnConfirm,
     Menu,
@@ -127,6 +131,13 @@ enum BackgroundMsg {
         tab_id: u64,
         query: String,
         result: Result<Vec<SearchResultItem>, String>,
+    },
+    VpnConnectChecked {
+        config: VpnConfig,
+        result: Result<(), String>,
+    },
+    LiveIpChecked {
+        result: Result<IpCheckResult, String>,
     },
 }
 
@@ -153,8 +164,17 @@ pub struct OmaraBrowserView {
     download_url_input: Entity<InputState>,
     shortcut_name_input: Entity<InputState>,
     shortcut_url_input: Entity<InputState>,
+    vpn_host_input: Entity<InputState>,
+    vpn_port_input: Entity<InputState>,
     adding_shortcut: bool,
     _subscriptions: Vec<Subscription>,
+
+    // Live VPN / IP verification state
+    vpn_checking: bool,
+    vpn_status_error: Option<String>,
+    live_ip: Option<IpCheckResult>,
+    live_ip_loading: bool,
+    pending_webview_rebuild: bool,
 
     // Live suggestions
     suggestions: Vec<String>,
@@ -193,6 +213,9 @@ impl OmaraBrowserView {
             PANGOLIN_LOGO_PNG.to_vec(),
         ));
 
+        let initial_vpn_host = persisted.vpn.host.clone();
+        let initial_vpn_port = persisted.vpn.port.clone();
+
         let omnibox_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Search privately or enter address")
         });
@@ -210,6 +233,16 @@ impl OmaraBrowserView {
         });
         let shortcut_url_input = cx.new(|cx| {
             InputState::new(window, cx).placeholder("URL (e.g., netflix.com)")
+        });
+        let vpn_host_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("127.0.0.1")
+                .default_value(initial_vpn_host)
+        });
+        let vpn_port_input = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder("40000")
+                .default_value(initial_vpn_port)
         });
 
         let mut subscriptions = Vec::new();
@@ -331,8 +364,15 @@ impl OmaraBrowserView {
             download_url_input,
             shortcut_name_input,
             shortcut_url_input,
+            vpn_host_input,
+            vpn_port_input,
             adding_shortcut: false,
             _subscriptions: subscriptions,
+            vpn_checking: false,
+            vpn_status_error: None,
+            live_ip: None,
+            live_ip_loading: false,
+            pending_webview_rebuild: false,
             suggestions: Vec::new(),
             suggestions_open: false,
             suggestion_gen: 0,
@@ -402,8 +442,9 @@ impl OmaraBrowserView {
         self.suggestion_gen += 1;
         let gen = self.suggestion_gen;
         let tx = self.bg_tx.clone();
+        let vpn = self.persisted.vpn.clone();
         std::thread::spawn(move || {
-            let items = fetch_suggestions(&trimmed);
+            let items = fetch_suggestions(&trimmed, &vpn);
             let _ = tx.send(BackgroundMsg::Suggestions {
                 generation: gen,
                 items,
@@ -449,6 +490,7 @@ impl OmaraBrowserView {
             url,
             self.shield_engine.clone(),
             &self.persisted.shields,
+            &self.persisted.vpn,
             self.wv_tx.clone(),
             window,
             cx,
@@ -652,8 +694,9 @@ impl OmaraBrowserView {
         self.sync_native_webview_visibility(cx);
 
         let tx = self.bg_tx.clone();
+        let vpn = self.persisted.vpn.clone();
         std::thread::spawn(move || {
-            let result = run_omara_search(&query);
+            let result = run_omara_search(&query, &vpn);
             let _ = tx.send(BackgroundMsg::SearchResults {
                 tab_id,
                 query,
@@ -844,6 +887,7 @@ impl OmaraBrowserView {
                 url,
                 self.shield_engine.clone(),
                 &self.persisted.shields,
+                &self.persisted.vpn,
                 self.wv_tx.clone(),
                 window,
                 cx,
@@ -881,6 +925,7 @@ impl OmaraBrowserView {
                 provider.url(),
                 self.shield_engine.clone(),
                 &self.persisted.shields,
+                &self.persisted.vpn,
                 self.wv_tx.clone(),
                 window,
                 cx,
@@ -966,8 +1011,12 @@ impl OmaraBrowserView {
             return;
         }
         let id = self.alloc_id();
-        let item =
-            spawn_background_download(id, trimmed.to_string(), self.shared_downloads.clone());
+        let item = spawn_background_download(
+            id,
+            trimmed.to_string(),
+            self.persisted.vpn.clone(),
+            self.shared_downloads.clone(),
+        );
         self.persisted.downloads.insert(0, item.clone());
         self.persist();
         self.download_url_input
@@ -975,6 +1024,119 @@ impl OmaraBrowserView {
         self.active_popover = Some(ActivePopover::Downloads);
         self.sync_native_webview_visibility(cx);
         self.show_toast(format!("Downloading {}...", item.filename), cx);
+    }
+
+    fn refresh_live_ip(&mut self, cx: &mut Context<Self>) {
+        self.live_ip_loading = true;
+        let vpn = self.persisted.vpn.clone();
+        let tx = self.bg_tx.clone();
+        std::thread::spawn(move || {
+            let result = fetch_live_ip(&vpn);
+            let _ = tx.send(BackgroundMsg::LiveIpChecked { result });
+        });
+        cx.notify();
+    }
+
+    fn connect_vpn_with_test(&mut self, mut next: VpnConfig, cx: &mut Context<Self>) {
+        next.enabled = true;
+        next.host = next.normalized_host();
+        next.port = next.normalized_port();
+        self.vpn_checking = true;
+        self.vpn_status_error = None;
+        let tx = self.bg_tx.clone();
+        let host = next.host.clone();
+        let port = next.port.clone();
+        std::thread::spawn(move || {
+            let result = test_proxy_reachable(&host, &port);
+            let _ = tx.send(BackgroundMsg::VpnConnectChecked {
+                config: next,
+                result,
+            });
+        });
+        cx.notify();
+    }
+
+    fn disconnect_vpn(&mut self, cx: &mut Context<Self>) {
+        self.persisted.vpn.enabled = false;
+        self.persisted.vpn.preset_name = "Direct / System VPN".into();
+        self.vpn_status_error = None;
+        self.vpn_checking = false;
+        self.persist();
+        self.pending_webview_rebuild = true;
+        self.refresh_live_ip(cx);
+        self.show_toast("Switched to Direct / System VPN", cx);
+    }
+
+    fn apply_vpn_preset(
+        &mut self,
+        name: &str,
+        protocol: ProxyProtocol,
+        host: &str,
+        port: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.vpn_host_input
+            .update(cx, |i, cx| i.set_value(host.to_string(), window, cx));
+        self.vpn_port_input
+            .update(cx, |i, cx| i.set_value(port.to_string(), window, cx));
+        let next = VpnConfig {
+            enabled: true,
+            protocol,
+            host: host.into(),
+            port: port.into(),
+            block_webrtc_leaks: self.persisted.vpn.block_webrtc_leaks,
+            preset_name: name.into(),
+        };
+        self.connect_vpn_with_test(next, cx);
+    }
+
+    fn rebuild_open_webviews_if_needed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.pending_webview_rebuild {
+            return;
+        }
+        self.pending_webview_rebuild = false;
+
+        // Drop old OS WebViews so new ones spawn with the updated wry::ProxyConfig & WebRTC guard
+        for (_, wv) in self.webviews.drain() {
+            let _ = wv.read(cx).set_visible(false);
+        }
+        if let Some(ai_wv) = self.ai_webview.take() {
+            let _ = ai_wv.read(cx).set_visible(false);
+        }
+
+        // Put background web tabs to sleep; immediately recreate active web tab if any
+        let active_id = self.active_tab_id;
+        let mut active_web_url: Option<String> = None;
+        for tab in &mut self.tabs {
+            if tab.kind == TabKind::WebPage {
+                if tab.id == active_id && !tab.sleeping {
+                    active_web_url = Some(tab.url.clone());
+                } else {
+                    tab.sleeping = true;
+                }
+            }
+        }
+
+        if let Some(url) = active_web_url {
+            self.ensure_tab_webview(active_id, &url, window, cx);
+        }
+        if self.ai_panel_open {
+            let ai_url = self.persisted.ai_provider.url();
+            if let Ok(wv) = create_tab_webview(
+                u64::MAX,
+                ai_url,
+                self.shield_engine.clone(),
+                &self.persisted.shields,
+                &self.persisted.vpn,
+                self.wv_tx.clone(),
+                window,
+                cx,
+            ) {
+                self.ai_webview = Some(wv);
+            }
+        }
+        self.sync_native_webview_visibility(cx);
     }
 
     fn poll_async_events(&mut self, cx: &mut Context<Self>) {
@@ -1143,6 +1305,36 @@ impl OmaraBrowserView {
                             match result {
                                 Ok(items) => tab.search_results = items,
                                 Err(e) => tab.search_error = Some(e),
+                            }
+                        }
+                    }
+                }
+                BackgroundMsg::VpnConnectChecked { config, result } => {
+                    self.vpn_checking = false;
+                    match result {
+                        Ok(()) => {
+                            let label = config.preset_name.clone();
+                            self.persisted.vpn = config;
+                            self.vpn_status_error = None;
+                            self.persist();
+                            self.pending_webview_rebuild = true;
+                            self.refresh_live_ip(cx);
+                            self.show_toast(format!("Connected via {label} tunnel"), cx);
+                        }
+                        Err(err) => {
+                            self.vpn_status_error = Some(err);
+                        }
+                    }
+                }
+                BackgroundMsg::LiveIpChecked { result } => {
+                    self.live_ip_loading = false;
+                    match result {
+                        Ok(info) => {
+                            self.live_ip = Some(info);
+                        }
+                        Err(err) => {
+                            if self.persisted.vpn.enabled {
+                                self.vpn_status_error = Some(err);
                             }
                         }
                     }
@@ -1406,8 +1598,16 @@ impl OmaraBrowserView {
         let active_url = active_tab.map(|t| t.url.clone()).unwrap_or_default();
         let active_zoom = active_tab.map(|t| t.zoom_percent).unwrap_or(100);
         let is_bookmarked = self.persisted.bookmarks.iter().any(|b| b.url == active_url);
-        let total_blocked =
-            self.persisted.stats.ads_blocked + self.persisted.stats.trackers_blocked;
+        let vpn_on = self.persisted.vpn.enabled;
+        let vpn_badge_text: String = if vpn_on {
+            self.live_ip
+                .as_ref()
+                .filter(|info| info.via_proxy && info.country_code.len() == 2 && info.country_code != "--")
+                .map(|info| info.country_code.clone())
+                .unwrap_or_else(|| "VPN".into())
+        } else {
+            "VPN".into()
+        };
         let active_dl_count = self
             .persisted
             .downloads
@@ -1573,14 +1773,14 @@ impl OmaraBrowserView {
                     }))
                     .child(lucide("icons/flame.svg", 16.0, pal.burn_red)),
             )
-            // 2. Green Rust Shield pill (clean like "CH" lock pill in preview)
+            // 2. Omara VPN & Proxy lock pill (green + country code when tunneled, muted when Direct/System VPN)
             .child(
                 div()
-                    .id("toolbar-shield-pill")
+                    .id("toolbar-vpn-pill")
                     .px(px(8.0))
                     .h(px(30.0))
                     .rounded(px(8.0))
-                    .bg(if self.active_popover == Some(ActivePopover::Shields) {
+                    .bg(if self.active_popover == Some(ActivePopover::Vpn) || vpn_on {
                         pal.shield_soft
                     } else {
                         rgba(0x00000000).into()
@@ -1591,20 +1791,23 @@ impl OmaraBrowserView {
                     .gap(px(4.0))
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.active_popover =
-                            if this.active_popover == Some(ActivePopover::Shields) {
-                                None
-                            } else {
-                                Some(ActivePopover::Shields)
-                            };
+                        let opening = this.active_popover != Some(ActivePopover::Vpn);
+                        this.active_popover = if opening {
+                            Some(ActivePopover::Vpn)
+                        } else {
+                            None
+                        };
                         this.suggestions_open = false;
+                        if opening && this.live_ip.is_none() && !this.live_ip_loading {
+                            this.refresh_live_ip(cx);
+                        }
                         this.sync_native_webview_visibility(cx);
                         cx.notify();
                     }))
                     .child(lucide(
                         "icons/lock.svg",
                         14.0,
-                        if shields_on {
+                        if vpn_on {
                             pal.shield_green
                         } else {
                             pal.text_muted
@@ -1614,16 +1817,12 @@ impl OmaraBrowserView {
                         div()
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(if shields_on {
-                                pal.text_primary
+                            .text_color(if vpn_on {
+                                pal.shield_green
                             } else {
                                 pal.text_muted
                             })
-                            .child(if total_blocked > 0 {
-                                format!("{total_blocked}")
-                            } else {
-                                "Rust".into()
-                            }),
+                            .child(vpn_badge_text),
                     ),
             )
             // 3. Downloads button
@@ -3304,7 +3503,7 @@ impl OmaraBrowserView {
                                 div()
                                     .text_xs()
                                     .text_color(pal.text_muted)
-                                    .child("Omara Private Browser v2.1.1 · 100% Rust + GPUI Native Engine"),
+                                    .child("Omara Private Browser v2.2.0 · 100% Rust + GPUI Native Engine"),
                             ),
                     )
                     .child(
@@ -3865,6 +4064,639 @@ impl OmaraBrowserView {
                         ),
                 );
             }
+            Some(ActivePopover::Vpn) => {
+                let vpn = self.persisted.vpn.clone();
+                let is_tunneled = vpn.enabled;
+                let checking = self.vpn_checking;
+                let ip_loading = self.live_ip_loading;
+                let live_ip = self.live_ip.clone();
+                let vpn_err = self.vpn_status_error.clone();
+                let is_direct = !is_tunneled;
+                let is_warp = is_tunneled
+                    && vpn.host == "127.0.0.1"
+                    && vpn.port == "40000"
+                    && vpn.protocol == ProxyProtocol::Socks5;
+                let is_tor = is_tunneled
+                    && vpn.host == "127.0.0.1"
+                    && vpn.port == "9050"
+                    && vpn.protocol == ProxyProtocol::Socks5;
+
+                let (ip_headline, ip_detail, ip_route) = if ip_loading {
+                    (
+                        "Checking live IP...".to_string(),
+                        "Querying current exit node".to_string(),
+                        String::new(),
+                    )
+                } else if let Some(info) = live_ip {
+                    let loc = if info.city.is_empty() {
+                        info.country.clone()
+                    } else {
+                        format!("{}, {}", info.city, info.country)
+                    };
+                    let detail = if info.isp.is_empty() {
+                        loc
+                    } else {
+                        format!("{loc} · {}", info.isp)
+                    };
+                    let route = if info.via_proxy {
+                        format!(
+                            "Verified via {} {}:{}",
+                            vpn.protocol.label(),
+                            vpn.host,
+                            vpn.port
+                        )
+                    } else {
+                        "Direct / OS System VPN connection".to_string()
+                    };
+                    (info.ip, detail, route)
+                } else {
+                    (
+                        "Not checked yet".to_string(),
+                        "Click Verify to confirm your live public IP".to_string(),
+                        String::new(),
+                    )
+                };
+
+                layer = layer.child(
+                    div()
+                        .id("vpn-pop")
+                        .on_click(|_, _, cx| cx.stop_propagation())
+                        .absolute()
+                        .top(px(6.0))
+                        .right(px(90.0))
+                        .w(px(360.0))
+                        .rounded(px(16.0))
+                        .bg(pal.ntp_surface)
+                        .border_1()
+                        .border_color(pal.border_strong)
+                        .p(px(16.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.0))
+                        // Header
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(7.0))
+                                        .child(lucide(
+                                            "icons/lock.svg",
+                                            15.0,
+                                            if is_tunneled {
+                                                pal.shield_green
+                                            } else {
+                                                pal.text_secondary
+                                            },
+                                        ))
+                                        .child(
+                                            div()
+                                                .text_sm()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(pal.text_primary)
+                                                .child("Omara VPN & Proxy"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(
+                                            div()
+                                                .px(px(8.0))
+                                                .py(px(3.0))
+                                                .rounded_full()
+                                                .bg(if is_tunneled {
+                                                    pal.shield_soft
+                                                } else {
+                                                    pal.omnibox
+                                                })
+                                                .text_xs()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(if is_tunneled {
+                                                    pal.shield_green
+                                                } else {
+                                                    pal.text_muted
+                                                })
+                                                .child(if is_tunneled {
+                                                    "TUNNELED"
+                                                } else {
+                                                    "DIRECT"
+                                                }),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("pop-vpn-close")
+                                                .w(px(24.0))
+                                                .h(px(24.0))
+                                                .rounded(px(6.0))
+                                                .hover(|s| s.bg(pal.surface_hover))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.active_popover = None;
+                                                    this.sync_native_webview_visibility(cx);
+                                                    cx.notify();
+                                                }))
+                                                .child(lucide("icons/x.svg", 13.0, pal.text_muted)),
+                                        ),
+                                ),
+                        )
+                        // Live Verified IP Card
+                        .child(
+                            div()
+                                .p(px(11.0))
+                                .rounded(px(12.0))
+                                .bg(pal.omnibox)
+                                .border_1()
+                                .border_color(pal.border)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .gap(px(10.0))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(2.0))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::BOLD)
+                                                .text_color(pal.text_primary)
+                                                .child(ip_headline),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(pal.text_secondary)
+                                                .child(ip_detail),
+                                        )
+                                        .when(!ip_route.is_empty(), |el| {
+                                            el.child(
+                                                div()
+                                                    .text_xs()
+                                                    .text_color(if is_tunneled {
+                                                        pal.shield_green
+                                                    } else {
+                                                        pal.text_muted
+                                                    })
+                                                    .child(ip_route),
+                                            )
+                                        }),
+                                )
+                                .child(
+                                    div()
+                                        .id("vpn-verify-ip-btn")
+                                        .px(px(9.0))
+                                        .py(px(6.0))
+                                        .rounded(px(8.0))
+                                        .bg(pal.ntp_surface)
+                                        .border_1()
+                                        .border_color(pal.border)
+                                        .hover(|s| s.bg(pal.surface_hover))
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(pal.text_primary)
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.refresh_live_ip(cx);
+                                        }))
+                                        .child(lucide("icons/rotate-cw.svg", 12.0, pal.text_secondary))
+                                        .child("Verify"),
+                                ),
+                        )
+                        // Quick Presets Row
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(pal.text_muted)
+                                        .child("QUICK TUNNEL PRESETS"),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(
+                                            div()
+                                                .id("vpn-preset-direct")
+                                                .flex_1()
+                                                .py(px(6.0))
+                                                .px(px(6.0))
+                                                .rounded(px(8.0))
+                                                .bg(if is_direct {
+                                                    pal.accent_soft
+                                                } else {
+                                                    pal.omnibox
+                                                })
+                                                .border_1()
+                                                .border_color(if is_direct {
+                                                    pal.accent
+                                                } else {
+                                                    pal.border
+                                                })
+                                                .hover(|s| s.bg(pal.surface_hover))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(if is_direct {
+                                                    pal.accent_text
+                                                } else {
+                                                    pal.text_primary
+                                                })
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.disconnect_vpn(cx);
+                                                }))
+                                                .child("Direct / OS"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("vpn-preset-warp")
+                                                .flex_1()
+                                                .py(px(6.0))
+                                                .px(px(6.0))
+                                                .rounded(px(8.0))
+                                                .bg(if is_warp {
+                                                    pal.shield_soft
+                                                } else {
+                                                    pal.omnibox
+                                                })
+                                                .border_1()
+                                                .border_color(if is_warp {
+                                                    pal.shield_green
+                                                } else {
+                                                    pal.border
+                                                })
+                                                .hover(|s| s.bg(pal.surface_hover))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(if is_warp {
+                                                    pal.shield_green
+                                                } else {
+                                                    pal.text_primary
+                                                })
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    cx.stop_propagation();
+                                                    this.apply_vpn_preset(
+                                                        "Cloudflare WARP",
+                                                        ProxyProtocol::Socks5,
+                                                        "127.0.0.1",
+                                                        "40000",
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child("WARP :40000"),
+                                        )
+                                        .child(
+                                            div()
+                                                .id("vpn-preset-tor")
+                                                .flex_1()
+                                                .py(px(6.0))
+                                                .px(px(6.0))
+                                                .rounded(px(8.0))
+                                                .bg(if is_tor {
+                                                    pal.shield_soft
+                                                } else {
+                                                    pal.omnibox
+                                                })
+                                                .border_1()
+                                                .border_color(if is_tor {
+                                                    pal.shield_green
+                                                } else {
+                                                    pal.border
+                                                })
+                                                .hover(|s| s.bg(pal.surface_hover))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(if is_tor {
+                                                    pal.shield_green
+                                                } else {
+                                                    pal.text_primary
+                                                })
+                                                .cursor_pointer()
+                                                .on_click(cx.listener(|this, _, window, cx| {
+                                                    cx.stop_propagation();
+                                                    this.apply_vpn_preset(
+                                                        "Tor Network",
+                                                        ProxyProtocol::Socks5,
+                                                        "127.0.0.1",
+                                                        "9050",
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }))
+                                                .child("Tor :9050"),
+                                        ),
+                                ),
+                        )
+                        // Custom SOCKS5 / HTTP(S) Proxy Endpoint
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .gap(px(6.0))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .justify_between()
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(pal.text_muted)
+                                                .child("CUSTOM SOCKS5 / HTTP TUNNEL"),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap(px(4.0))
+                                                .child(
+                                                    div()
+                                                        .id("vpn-proto-socks5")
+                                                        .px(px(7.0))
+                                                        .py(px(2.0))
+                                                        .rounded(px(6.0))
+                                                        .bg(if vpn.protocol == ProxyProtocol::Socks5 {
+                                                            pal.accent_soft
+                                                        } else {
+                                                            pal.omnibox
+                                                        })
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(if vpn.protocol == ProxyProtocol::Socks5 {
+                                                            pal.accent_text
+                                                        } else {
+                                                            pal.text_muted
+                                                        })
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            cx.stop_propagation();
+                                                            this.persisted.vpn.protocol =
+                                                                ProxyProtocol::Socks5;
+                                                            this.persist();
+                                                            cx.notify();
+                                                        }))
+                                                        .child("SOCKS5"),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .id("vpn-proto-http")
+                                                        .px(px(7.0))
+                                                        .py(px(2.0))
+                                                        .rounded(px(6.0))
+                                                        .bg(if vpn.protocol == ProxyProtocol::Http {
+                                                            pal.accent_soft
+                                                        } else {
+                                                            pal.omnibox
+                                                        })
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(if vpn.protocol == ProxyProtocol::Http {
+                                                            pal.accent_text
+                                                        } else {
+                                                            pal.text_muted
+                                                        })
+                                                        .cursor_pointer()
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            cx.stop_propagation();
+                                                            this.persisted.vpn.protocol =
+                                                                ProxyProtocol::Http;
+                                                            this.persist();
+                                                            cx.notify();
+                                                        }))
+                                                        .child("HTTP(S)"),
+                                                ),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w_0()
+                                                .h(px(32.0))
+                                                .px(px(9.0))
+                                                .rounded(px(8.0))
+                                                .bg(pal.omnibox)
+                                                .border_1()
+                                                .border_color(pal.border)
+                                                .flex()
+                                                .items_center()
+                                                .text_color(pal.text_primary)
+                                                .child(
+                                                    Input::new(&self.vpn_host_input)
+                                                        .appearance(false),
+                                                ),
+                                        )
+                                        .child(
+                                            div()
+                                                .w(px(78.0))
+                                                .h(px(32.0))
+                                                .px(px(9.0))
+                                                .rounded(px(8.0))
+                                                .bg(pal.omnibox)
+                                                .border_1()
+                                                .border_color(pal.border)
+                                                .flex()
+                                                .items_center()
+                                                .text_color(pal.text_primary)
+                                                .child(
+                                                    Input::new(&self.vpn_port_input)
+                                                        .appearance(false),
+                                                ),
+                                        ),
+                                ),
+                        )
+                        // Inline connection/reachability error
+                        .when_some(vpn_err, |el, err| {
+                            el.child(
+                                div()
+                                    .p(px(9.0))
+                                    .rounded(px(9.0))
+                                    .bg(pal.burn_soft)
+                                    .text_xs()
+                                    .text_color(pal.burn_red)
+                                    .child(err),
+                            )
+                        })
+                        // Connect / Disconnect CTAs
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .id("vpn-connect-btn")
+                                        .flex_1()
+                                        .py(px(8.0))
+                                        .rounded(px(9.0))
+                                        .bg(pal.accent)
+                                        .hover(|s| s.bg(pal.accent_hover))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .text_xs()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(rgb(0xffffff))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            if this.vpn_checking {
+                                                return;
+                                            }
+                                            let host =
+                                                this.vpn_host_input.read(cx).value().to_string();
+                                            let port =
+                                                this.vpn_port_input.read(cx).value().to_string();
+                                            let next = VpnConfig {
+                                                enabled: true,
+                                                protocol: this.persisted.vpn.protocol,
+                                                host,
+                                                port,
+                                                block_webrtc_leaks: this
+                                                    .persisted
+                                                    .vpn
+                                                    .block_webrtc_leaks,
+                                                preset_name: "Custom Proxy".into(),
+                                            };
+                                            this.connect_vpn_with_test(next, cx);
+                                        }))
+                                        .child(if checking {
+                                            "Testing tunnel..."
+                                        } else if is_tunneled {
+                                            "Reconnect & Test"
+                                        } else {
+                                            "Connect & Test"
+                                        }),
+                                )
+                                .when(is_tunneled, |el| {
+                                    el.child(
+                                        div()
+                                            .id("vpn-disconnect-btn")
+                                            .px(px(12.0))
+                                            .py(px(8.0))
+                                            .rounded(px(9.0))
+                                            .bg(pal.omnibox)
+                                            .border_1()
+                                            .border_color(pal.border)
+                                            .hover(|s| s.bg(pal.surface_hover))
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(pal.text_primary)
+                                            .cursor_pointer()
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                cx.stop_propagation();
+                                                this.disconnect_vpn(cx);
+                                            }))
+                                            .child("Disconnect"),
+                                    )
+                                }),
+                        )
+                        // WebRTC IP Leak Guard Toggle
+                        .child(
+                            div()
+                                .pt(px(8.0))
+                                .border_t_1()
+                                .border_color(pal.border)
+                                .flex()
+                                .items_center()
+                                .justify_between()
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .gap(px(1.0))
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(pal.text_primary)
+                                                .child("WebRTC IP Leak Guard"),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .text_color(pal.text_muted)
+                                                .child("Forces relay-only ICE in tunneled tabs"),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .id("vpn-webrtc-toggle")
+                                        .px(px(10.0))
+                                        .py(px(4.0))
+                                        .rounded_full()
+                                        .bg(if vpn.block_webrtc_leaks {
+                                            pal.shield_soft
+                                        } else {
+                                            pal.omnibox
+                                        })
+                                        .text_xs()
+                                        .font_weight(FontWeight::BOLD)
+                                        .text_color(if vpn.block_webrtc_leaks {
+                                            pal.shield_green
+                                        } else {
+                                            pal.text_muted
+                                        })
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            cx.stop_propagation();
+                                            this.persisted.vpn.block_webrtc_leaks =
+                                                !this.persisted.vpn.block_webrtc_leaks;
+                                            this.persist();
+                                            if this.persisted.vpn.enabled {
+                                                this.pending_webview_rebuild = true;
+                                            }
+                                            cx.notify();
+                                        }))
+                                        .child(if vpn.block_webrtc_leaks {
+                                            "ON"
+                                        } else {
+                                            "OFF"
+                                        }),
+                                ),
+                        ),
+                );
+            }
             Some(ActivePopover::Downloads) => {
                 layer = layer.child(
                     div()
@@ -4168,7 +5000,8 @@ impl OmaraBrowserView {
 }
 
 impl Render for OmaraBrowserView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.rebuild_open_webviews_if_needed(window, cx);
         let pal = OmaraPalette::resolve(self.persisted.theme, self.persisted.color_theme);
         self.sync_native_webview_visibility(cx);
 

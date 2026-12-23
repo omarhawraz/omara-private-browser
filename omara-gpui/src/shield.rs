@@ -98,16 +98,35 @@ fn to_core_config(prefs: &ShieldPreferences) -> ShieldConfig {
 /// 2. Live URL / document title sync back to GPUI via `window.ipc.postMessage`
 /// 3. Two-finger horizontal trackpad swipe gestures (Back / Forward)
 /// 4. Hover link target URL reporting
-pub fn build_webview_init_script(prefs: &ShieldPreferences) -> String {
+pub fn build_webview_init_script(prefs: &ShieldPreferences, block_webrtc: bool) -> String {
     let shield_enabled = prefs.enabled;
     let block_ads = prefs.enabled && prefs.block_ads;
     let block_nags = prefs.enabled && prefs.block_cookie_nags;
+    let webrtc_guard = if block_webrtc {
+        r#"
+  // 0. WebRTC IP Leak Guard (prevents sites from bypassing Omara VPN/Proxy via ICE candidates)
+  try {
+    const OrigRTC = window.RTCPeerConnection || window.webkitRTCPeerConnection;
+    if (OrigRTC) {
+      const GuardedRTC = function(config, constraints) {
+        const safe = Object.assign({}, config || {}, { iceTransportPolicy: 'relay' });
+        return new OrigRTC(safe, constraints);
+      };
+      GuardedRTC.prototype = OrigRTC.prototype;
+      window.RTCPeerConnection = GuardedRTC;
+      if (window.webkitRTCPeerConnection) window.webkitRTCPeerConnection = GuardedRTC;
+    }
+  } catch (_) {}
+"#
+    } else {
+        ""
+    };
 
     format!(
         r#"(() => {{
   if (window.__omaraInjected) return;
   window.__omaraInjected = true;
-
+{webrtc_guard}
   const post = (payload) => {{
     try {{
       if (window.ipc && typeof window.ipc.postMessage === 'function') {{
