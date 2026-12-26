@@ -22,7 +22,7 @@
     },
     linux: {
       buttonLabel: 'Download for Linux — Free',
-      note: 'Detected Linux · AppImage & .deb available · Free & zero login',
+      note: 'Detected Linux · Native .deb installer · Free & zero login',
     },
   };
 
@@ -60,22 +60,33 @@
     });
   });
 
-  // Automatically link buttons straight to the direct installer file once a GitHub Release exists
+  // Automatically link buttons straight to the direct installer files & live version tag
   fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } })
     .then((res) => (res.ok ? res.json() : null))
     .then((release) => {
-      if (!release || !Array.isArray(release.assets) || release.assets.length === 0) return;
+      if (!release) return;
+
+      if (typeof release.tag_name === 'string' && release.tag_name.trim()) {
+        const tag = release.tag_name.trim();
+        const badge = document.getElementById('release-version-badge');
+        const showcaseTitle = document.getElementById('showcase-version-title');
+        if (badge) badge.textContent = tag;
+        if (showcaseTitle) showcaseTitle.textContent = `Omara Private Browser ${tag} · 100% Rust + GPUI`;
+      }
+
+      if (!Array.isArray(release.assets) || release.assets.length === 0) return;
 
       const findAsset = (pred) => release.assets.find((a) => a && a.name && pred(a.name.toLowerCase()));
-      const winAsset =
+      const winSetupAsset =
         findAsset((n) => n.endsWith('.exe') && n.includes('setup')) ||
         findAsset((n) => n.endsWith('.exe'));
+      const winPortableAsset = findAsset((n) => n.endsWith('.exe') && n.includes('portable'));
       const macArmAsset = findAsset((n) => n.endsWith('.dmg') && n.includes('arm64'));
       const macAnyAsset = macArmAsset || findAsset((n) => n.endsWith('.dmg'));
       const linuxAsset = findAsset((n) => n.endsWith('.deb')) || findAsset((n) => n.endsWith('.appimage'));
 
       const directByOs = {
-        windows: winAsset?.browser_download_url || RELEASES_URL,
+        windows: winSetupAsset?.browser_download_url || RELEASES_URL,
         mac: macAnyAsset?.browser_download_url || RELEASES_URL,
         linux: linuxAsset?.browser_download_url || RELEASES_URL,
       };
@@ -84,13 +95,17 @@
       const navBtn = document.getElementById('nav-download-btn');
       const footerBtn = document.getElementById('footer-download-btn');
       const winBtn = document.getElementById('download-windows-btn');
+      const winPortableBtn = document.getElementById('download-windows-portable-btn');
       const macBtn = document.getElementById('download-mac-btn');
       const linuxBtn = document.getElementById('download-linux-btn');
 
       if (heroBtn) heroBtn.setAttribute('href', directByOs[detected]);
       if (navBtn) navBtn.setAttribute('href', directByOs[detected]);
       if (footerBtn) footerBtn.setAttribute('href', directByOs[detected]);
-      if (winBtn && winAsset) winBtn.setAttribute('href', winAsset.browser_download_url);
+      if (winBtn && winSetupAsset) winBtn.setAttribute('href', winSetupAsset.browser_download_url);
+      if (winPortableBtn && winPortableAsset) {
+        winPortableBtn.setAttribute('href', winPortableAsset.browser_download_url);
+      }
       if (macBtn && macAnyAsset) macBtn.setAttribute('href', macAnyAsset.browser_download_url);
       if (linuxBtn && linuxAsset) linuxBtn.setAttribute('href', linuxAsset.browser_download_url);
     })

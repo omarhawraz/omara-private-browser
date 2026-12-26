@@ -3,15 +3,15 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Omara Private Browser — Calm, Private Browsing for Everyone</title>
+    <title>Omara Private Browser — 100% Rust Private Browser for Everyone</title>
     <meta
       name="description"
-      content="Download Omara Private Browser for Windows, Mac, and Linux. Watch YouTube, visit every daily website, block ads automatically, and edit Excel and Word files offline—with zero account required."
+      content="Download Omara Private Browser v2.2.1 for Windows, Mac, and Linux. Built in 100% Rust + GPUI for instant startup and tiny RAM, with built-in Rust ad blocking, real SOCKS5/HTTP VPN tunneling, and live IP verification—zero account required."
     />
-    <meta property="og:title" content="Omara Private Browser — Calm, Private Browsing for Everyone" />
+    <meta property="og:title" content="Omara Private Browser — 100% Rust Private Browser for Everyone" />
     <meta
       property="og:description"
-      content="A simple, zero-login privacy browser built on Chromium. Works with YouTube and everyday websites, blocks ads automatically, and opens Excel and Word files right inside your browser."
+      content="A fast, calm, zero-login privacy browser built in 100% Rust + GPUI. Works with YouTube and everyday websites, blocks ads with Rust EasyList, and tunnels traffic through real SOCKS5/HTTP VPNs."
     />
     <meta property="og:type" content="website" />
     <link rel="icon" type="image/svg+xml" href="./assets/pangolin-logo.svg" />
@@ -54,10 +54,11 @@
       <section class="hero">
         <div class="container hero-grid">
           <div class="hero-copy">
-            <h1>A calm, private browser that works everywhere.</h1>
+            <h1>A calm, private browser built in 100% Rust.</h1>
             <p class="hero-lead">
-              Watch YouTube, check email, shop, and open Excel or Word files—all without annoying
-              ads, trackers, or forced sign-in screens. Simple to install in under a minute.
+              Watch YouTube, check email, shop, and browse daily sites at 120 FPS with tiny RAM—with
+              built-in Rust ad blocking, real SOCKS5/HTTP VPN tunneling, and zero forced sign-ins.
+              Simple to install in under a minute.
             </p>
 
             <div class="download-box">
@@ -82,6 +83,8 @@
               </div>
 
               <div class="download-meta">
+                <strong id="release-version-badge">v2.2.1</strong>
+                <span class="meta-dot" aria-hidden="true">·</span>
                 <span id="detected-os-note">Free for Windows, Mac &amp; Linux · No account needed</span>
                 <span class="meta-dot" aria-hidden="true">·</span>
                 <a
@@ -99,15 +102,15 @@
             <ul class="hero-assurances" aria-label="Key assurances">
               <li>
                 <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.704 5.29a1 1 0 0 1 .006 1.414l-7.25 7.3a1 1 0 0 1-1.42 0l-3.75-3.77a1 1 0 1 1 1.418-1.41l3.04 3.058 6.542-6.586a1 1 0 0 1 1.414-.006Z" clip-rule="evenodd" /></svg>
-                100% Rust + GPUI (120 FPS GPU UI · Zero Electron · Low RAM)
+                100% Rust + GPUI (120 FPS GPU UI · Zero Electron · Ultra-Low RAM)
+              </li>
+              <li>
+                <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.704 5.29a1 1 0 0 1 .006 1.414l-7.25 7.3a1 1 0 0 1-1.42 0l-3.75-3.77a1 1 0 1 1 1.418-1.41l3.04 3.058 6.542-6.586a1 1 0 0 1 1.414-.006Z" clip-rule="evenodd" /></svg>
+                Real SOCKS5 / HTTP(S) VPN tunneling, WebRTC leak guard &amp; live IP verifier
               </li>
               <li>
                 <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.704 5.29a1 1 0 0 1 .006 1.414l-7.25 7.3a1 1 0 0 1-1.42 0l-3.75-3.77a1 1 0 1 1 1.418-1.41l3.04 3.058 6.542-6.586a1 1 0 0 1 1.414-.006Z" clip-rule="evenodd" /></svg>
                 No sign-up or credit card ever · Safe alongside Chrome &amp; Edge
-              </li>
-              <li>
-                <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M16.704 5.29a1 1 0 0 1 .006 1.414l-7.25 7.3a1 1 0 0 1-1.42 0l-3.75-3.77a1 1 0 1 1 1.418-1.41l3.04 3.058 6.542-6.586a1 1 0 0 1 1.414-.006Z" clip-rule="evenodd" /></svg>
-                Compiled Rust ad &amp; tracker shield built right in
               </li>
             </ul>
           </div>
@@ -118,11 +121,11 @@
                 <span class="dot"></span>
                 <span class="dot"></span>
                 <span class="dot"></span>
-                <span class="showcase-title">Omara Private Browser 2.0 · Rust + GPUI</span>
+                <span class="showcase-title" id="showcase-version-title">Omara Private Browser v2.2.1 · 100% Rust + GPUI</span>
               </div>
               <img
                 src="./assets/omara-preview.png"
-                alt="Omara Private Browser home screen showing private search bar, YouTube and daily shortcuts, built-in Excel and Word studios, and active Privacy Protection."
+                alt="Omara Private Browser Warm Sand interface showing private search bar, YouTube and daily shortcuts, built-in Rust Privacy Protection, and VPN lock pill."
                 class="showcase-img"
                 width="1280"
                 height="720"
@@ -136,7 +139,7 @@
       <section class="compat-band" aria-labelledby="compat-heading">
         <div class="container">
           <p class="compat-label" id="compat-heading">
-            Rebuilt in 100% Rust + GPUI (same GPU architecture as Zed &amp; Discord Phoenix) + Native OS WebView — instant startup, tiny RAM, full web compatibility
+            Engineered in 100% Rust + GPUI (same GPU architecture as Zed &amp; Discord Phoenix) + Native OS WebView — instant startup, tiny RAM, full web compatibility
           </p>
           <div class="compat-list">
             <span class="compat-item">YouTube &amp; Streaming</span>
@@ -156,7 +159,7 @@
             <h2 id="features-heading">Designed for everyday people, engineered to fly.</h2>
             <p>
               Everything you need is ready the moment you open Omara—no confusing extensions to
-              hunt for, silky-smooth animations on every click, and low-RAM efficiency built in.
+              hunt for, a seamless frameless Warm Sand interface, and low-RAM Rust speed built in.
             </p>
           </div>
 
@@ -170,55 +173,9 @@
               </div>
               <h3>Compiled Rust Ad &amp; Tracker Shield</h3>
               <p>
-                Omara's native Rust EasyList &amp; privacy engine blocks ads, invisible trackers,
-                and annoying cookie pop-ups before pages even load—while keeping YouTube and daily
-                sites fast and smooth.
-              </p>
-            </article>
-
-            <article class="feature-card">
-              <div class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="11" cy="11" r="8" />
-                  <path d="m21 21-4.3-4.3" />
-                </svg>
-              </div>
-              <h3>Omara Private Search &amp; 82-Language Translator</h3>
-              <p>
-                Get instant, zero-cookie typing suggestions and search privately with Omara Search
-                or pick from 8 search engines in Settings. Translate any webpage live across 82
-                languages in one click.
-              </p>
-            </article>
-
-            <article class="feature-card">
-              <div class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />
-                </svg>
-              </div>
-              <h3>Trackpad Swipes, Smart Memory Saver &amp; Downloads</h3>
-              <p>
-                Swipe two fingers on your trackpad to glide back and forward, sleep idle tabs
-                automatically to keep RAM light, and track every file cleanly inside Omara's
-                built-in Downloads flyout.
-              </p>
-            </article>
-
-            <article class="feature-card">
-              <div class="feature-icon" aria-hidden="true">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                  <polyline points="14 2 14 8 20 8" />
-                  <line x1="8" y1="13" x2="16" y2="13" />
-                  <line x1="8" y1="17" x2="13" y2="17" />
-                </svg>
-              </div>
-              <h3>Open Excel &amp; Word files right inside</h3>
-              <p>
-                Need to check a budget spreadsheet or edit a letter? Drop any <code>.xlsx</code>,
-                <code>.csv</code>, or <code>.docx</code> file into Omara to view and edit it
-                locally—no paid Office subscription required.
+                Omara's native Rust EasyList &amp; privacy core strips tracking links, hides ads
+                and cookie banners, and auto-skips YouTube promos—keeping daily websites clean and
+                responsive.
               </p>
             </article>
 
@@ -229,11 +186,54 @@
                   <path d="M7 11V7a5 5 0 0 1 10 0v4" />
                 </svg>
               </div>
-              <h3>Zero-login privacy, Vault &amp; One-Click Burn</h3>
+              <h3>Real VPN &amp; Proxy Tunnel + Live IP Check</h3>
               <p>
-                Your bookmarks, AES-256 encrypted passwords, and documents stay on your own
-                computer. Hit the Burn button anytime for an instant flame wipe of all tabs,
-                cookies, and browsing history.
+                Tunnel WebViews, search, and downloads through Cloudflare WARP (<code>:40000</code>),
+                Tor (<code>:9050</code>), or any custom SOCKS5/HTTP(S) server with remote DNS,
+                WebRTC IP leak guard, and real exit-IP verification.
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="8" />
+                  <path d="m21 21-4.3-4.3" />
+                </svg>
+              </div>
+              <h3>Omara Private Search &amp; 8 Engines</h3>
+              <p>
+                Get instant, zero-cookie typing suggestions and search privately with built-in
+                Omara Search—or switch anytime in Settings between DuckDuckGo, Brave, Startpage,
+                Wikipedia, Google, Bing, and Ecosia.
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />
+                </svg>
+              </div>
+              <h3>Smart Tab Sleeping, Swipes &amp; Downloads</h3>
+              <p>
+                Automatically put idle tabs to sleep to keep RAM ultra-low, glide back and forward
+                with two-finger trackpad swipes, and manage every downloaded file in Omara's clean
+                Downloads flyout.
+              </p>
+            </article>
+
+            <article class="feature-card">
+              <div class="feature-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" />
+                </svg>
+              </div>
+              <h3>Zero-Login Privacy &amp; One-Click Burn</h3>
+              <p>
+                No account, no cloud sync, and no telemetry. Hit the red Burn button in the toolbar
+                anytime for a 120 FPS flame wipe that closes every open tab and clears local
+                history, downloads, and temporary caches.
               </p>
             </article>
 
@@ -245,11 +245,11 @@
                   <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
                 </svg>
               </div>
-              <h3>AI Side Panel, Themes &amp; Family Safe Mode</h3>
+              <h3>Docked AI Side Panel &amp; Warm Themes</h3>
               <p>
                 Open Duck.ai, Gemini, ChatGPT, Claude, Perplexity, or DeepSeek right beside any
-                tab, customize warm themes and readable text sizes, or enable Family Safe mode with
-                one toggle.
+                webpage, switch between Warm Light, Warm Dark, and 6 custom color themes, or turn on
+                Family Safe mode in one click.
               </p>
             </article>
           </div>
@@ -310,9 +310,9 @@
                 <span class="step-number">1</span>
                 <h3>Download the installer</h3>
                 <p>
-                  Click <strong>Download for Windows</strong> below and pick the
-                  <code>Omara-Private-Browser-Setup.exe</code> file. It saves straight to your
-                  <strong>Downloads</strong> folder.
+                  Click <strong>Download Setup (.exe)</strong> below to grab
+                  <code>Omara-Private-Browser-Setup.exe</code>—or choose the zero-install
+                  <code>Portable.exe</code> to run straight from any folder or USB drive.
                 </p>
               </li>
               <li class="step-card">
@@ -320,7 +320,8 @@
                 <h3>Double-click the file</h3>
                 <p>
                   Open your Downloads folder (or click the file at the top of your current browser)
-                  and double-click it. Omara installs automatically in seconds—no wizard questions.
+                  and double-click it. Omara installs cleanly into your user folder in seconds—no
+                  admin password needed.
                 </p>
               </li>
               <li class="step-card">
@@ -328,7 +329,7 @@
                 <h3>Start browsing privately</h3>
                 <p>
                   Omara opens automatically and puts a shortcut on your Desktop and Start Menu.
-                  Click YouTube, search privately, or open your documents right away.
+                  Watch YouTube, search privately, or verify your VPN exit IP right from the toolbar.
                 </p>
               </li>
             </ol>
@@ -347,7 +348,16 @@
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                Download for Windows (.exe)
+                Download Setup (.exe)
+              </a>
+              <a
+                href="https://github.com/omarhawraz/omara-private-browser/releases/latest"
+                class="btn btn-secondary btn-lg"
+                id="download-windows-portable-btn"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                Download Portable (.exe)
               </a>
               <span class="panel-cta-note">Windows 10 &amp; Windows 11 (64-bit)</span>
             </div>
@@ -360,17 +370,17 @@
                 <span class="step-number">1</span>
                 <h3>Download for Mac</h3>
                 <p>
-                  Click <strong>Download for Mac</strong> below and choose the
-                  <code>.dmg</code> file (pick <code>arm64</code> for newer M1/M2/M3/M4 Macs, or
-                  <code>x64</code> for older Intel Macs).
+                  Click <strong>Download for Mac (.dmg)</strong> below to download
+                  <code>Omara-Private-Browser-arm64.dmg</code> for Apple Silicon Macs (M1/M2/M3/M4).
                 </p>
               </li>
               <li class="step-card">
                 <span class="step-number">2</span>
                 <h3>Drag Omara into Applications</h3>
                 <p>
-                  Double-click the downloaded file. A small window opens—just drag the
-                  <strong>Omara</strong> icon onto the <strong>Applications</strong> folder icon.
+                  Double-click the downloaded <code>.dmg</code> file. A small window opens—just drag
+                  the <strong>Omara Private Browser</strong> icon onto the
+                  <strong>Applications</strong> folder icon.
                 </p>
               </li>
               <li class="step-card">
@@ -400,7 +410,7 @@
               >
                 Download for Mac (.dmg)
               </a>
-              <span class="panel-cta-note">macOS 12+ (Apple Silicon &amp; Intel)</span>
+              <span class="panel-cta-note">macOS 12+ (Apple Silicon M1–M4)</span>
             </div>
           </div>
 
@@ -409,28 +419,28 @@
             <ol class="steps-grid">
               <li class="step-card">
                 <span class="step-number">1</span>
-                <h3>Download the Linux file</h3>
+                <h3>Download the Linux installer</h3>
                 <p>
-                  Click <strong>Download for Linux</strong> below and grab either the
-                  <code>.deb</code> installer (Ubuntu/Debian/Mint) or the portable
-                  <code>.AppImage</code> file.
+                  Click <strong>Download for Linux (.deb)</strong> below to grab the native 64-bit
+                  <code>Omara-Private-Browser-amd64.deb</code> package for Ubuntu, Debian, Mint,
+                  and Pop!_OS.
                 </p>
               </li>
               <li class="step-card">
                 <span class="step-number">2</span>
-                <h3>Install or make executable</h3>
+                <h3>Install in one click</h3>
                 <p>
-                  Double-click the <code>.deb</code> file to install via your Software Center—or for
-                  the <code>.AppImage</code>, right-click it → <strong>Properties</strong> → enable
-                  <em>Allow executing file as program</em>.
+                  Double-click the downloaded <code>.deb</code> file to install via your Software
+                  Center—or run <code>sudo apt install ./Omara-Private-Browser-amd64.deb</code> if
+                  you prefer the terminal.
                 </p>
               </li>
               <li class="step-card">
                 <span class="step-number">3</span>
                 <h3>Launch Omara</h3>
                 <p>
-                  Open <strong>Omara Private Browser</strong> from your application menu (or
-                  double-click the AppImage) and start browsing privately.
+                  Open <strong>Omara Private Browser</strong> from your application menu and start
+                  browsing privately at 120 FPS.
                 </p>
               </li>
             </ol>
@@ -443,9 +453,9 @@
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                Download for Linux (.AppImage / .deb)
+                Download for Linux (.deb)
               </a>
-              <span class="panel-cta-note">Ubuntu, Debian, Mint, Fedora &amp; more (64-bit)</span>
+              <span class="panel-cta-note">Ubuntu, Debian, Linux Mint &amp; Pop!_OS (64-bit)</span>
             </div>
           </div>
         </div>
@@ -462,10 +472,24 @@
             <details class="faq-item" open>
               <summary>Will YouTube, Gmail, WhatsApp Web, and my bank work?</summary>
               <p>
-                Yes. Omara Private Browser runs on the full Chromium browser engine—the same core
-                web technology behind Chrome, Brave, and Edge—so videos, logins, online banking,
-                shopping, and everyday web apps work smoothly while Omara blocks ads and trackers in
-                the background.
+                Yes. Omara pairs a lightweight <strong>100% Rust + GPUI</strong> interface with your
+                computer's native OS web engine (Edge Chromium WebView2 on Windows, Safari WKWebView
+                on macOS, WebKitGTK on Linux), so videos, logins, online banking, shopping, and
+                everyday web apps work smoothly at a fraction of typical browser RAM.
+              </p>
+            </details>
+
+            <details class="faq-item">
+              <summary>How does the built-in VPN &amp; Proxy panel work?</summary>
+              <p>
+                Click the <strong>VPN</strong> lock pill in the top-right toolbar. If you already
+                use a system-wide VPN app (NordVPN, ProtonVPN, Mullvad, Tailscale), keep Omara on
+                <strong>Direct / OS</strong> and click <strong>Verify</strong> to confirm your live
+                exit IP and country. Or pick a 1-click preset for <strong>Cloudflare WARP</strong>
+                (<code>127.0.0.1:40000</code>), <strong>Tor</strong> (<code>127.0.0.1:9050</code>),
+                or any custom <strong>SOCKS5 / HTTP(S)</strong> server—Omara tests reachability
+                first, tunnels WebViews, search, and downloads with remote DNS, and enables the
+                <strong>WebRTC IP Leak Guard</strong>.
               </p>
             </details>
 
@@ -487,21 +511,11 @@
             </details>
 
             <details class="faq-item">
-              <summary>How do the built-in Excel and Word tools work?</summary>
-              <p>
-                Click <strong>Excel Studio</strong> or <strong>Word Studio</strong> right from the
-                Omara home screen, or drop an <code>.xlsx</code>, <code>.csv</code>, or
-                <code>.docx</code> file straight into the browser. Everything stays privately on
-                your computer—even if you disconnect from the internet.
-              </p>
-            </details>
-
-            <details class="faq-item">
               <summary>What does the red Burn button do?</summary>
               <p>
-                Clicking the Burn button in the top toolbar closes all your open tabs and instantly
-                clears your cookies, cache, and browsing history—great when you finish using a
-                shared computer or want a completely fresh start.
+                Clicking the Burn button in the top toolbar closes all your open tabs with a smooth
+                flame wipe and clears local history, downloads, and temporary caches—great when you
+                finish using a shared computer or want a completely fresh start.
               </p>
             </details>
           </div>
@@ -512,8 +526,8 @@
       <section class="closing-cta">
         <div class="container closing-inner">
           <img src="./assets/pangolin-logo.svg" alt="" width="48" height="48" class="closing-logo" />
-          <h2>Ready for a quieter, more private web?</h2>
-          <p>Download Omara Private Browser free—no sign-up, no tracking, ready in seconds.</p>
+          <h2>Ready for a quieter, faster, private web?</h2>
+          <p>Download Omara Private Browser free—100% Rust, zero login, ready in seconds.</p>
           <a
             href="https://github.com/omarhawraz/omara-private-browser/releases/latest"
             class="btn btn-primary btn-lg"
